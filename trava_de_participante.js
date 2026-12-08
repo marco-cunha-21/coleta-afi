@@ -120,7 +120,7 @@ export function motivosDaTrava({ pessoa, grupo, textosVisiveis, protocolo,
   const motivos = [];
   // A página toca a frase-modelo. Participante real só grava quando a voz
   // definitiva estiver na página (desde 07/10/2026 ela está: `voz_modelo/`,
-  // gravada por uma fonoaudióloga da equipe; a página passa `vozModeloDefinitiva`
+  // gravada por uma fonoaudióloga que colaborou com o estudo; a página passa `vozModeloDefinitiva`
   // a partir de ENDERECO_DOS_MODELOS). Sem a voz, só a sintética provisória dos
   // testes ENG### existe, e o motivo abaixo diz isso. Sem o argumento, o padrão
   // é "pendente": não saber não é "pode".

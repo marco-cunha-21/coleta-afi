@@ -126,7 +126,7 @@ export function subconjuntoDeConsistencia(config) {
   return frasesDoProtocolo(config).filter((r) => noSubconjunto.has(r));
 }
 
-/** {numero_da_sessao: [frases]} — a divisão do subconjunto entre as sessões. */
+/** {numero_da_sessao: [frases]}: a divisão do subconjunto entre as sessões. */
 export function blocosDeConsistencia(config, pessoa) {
   const subconjunto = subconjuntoDeConsistencia(config);
   const coleta = config.coleta || {};

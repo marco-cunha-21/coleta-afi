@@ -126,7 +126,7 @@ class MT19937 {
     this.indice = 624;
   }
 
-  /** init_by_array do MT19937 original — é o que o Python usa para semente inteira. */
+  /** init_by_array do MT19937 original: é o que o Python usa para semente inteira. */
   init_by_array(chave) {
     this._init_genrand(19650218);
     let i = 1;
@@ -173,7 +173,7 @@ class MT19937 {
     return y >>> 0;
   }
 
-  /** getrandbits do Python, restrito a k ≤ 32 — que é tudo que `shuffle` pede. */
+  /** getrandbits do Python, restrito a k ≤ 32, que é tudo que `shuffle` pede. */
   getrandbits(k) {
     if (k <= 0) return 0;
     if (k > 32) throw new Error("getrandbits acima de 32 bits não é usado por shuffle.");
@@ -191,7 +191,7 @@ function _sementeDeTexto(texto) {
   return n;
 }
 
-/** O inteiro vira palavras de 32 bits, little-endian — como o CPython faz. */
+/** O inteiro vira palavras de 32 bits, little-endian, como o CPython faz. */
 function _palavrasDe32(n) {
   if (n === 0n) return [0];
   const palavras = [];

@@ -497,7 +497,7 @@ export async function consultarAgenda(url, prazoMs = PRAZO_DA_AGENDA_MS) {
 // ---------------------------------------------------------------------------
 // Voz-modelo servida pelo receptor (decisão do pesquisador de 16/11/2026).
 //
-// A frase-modelo é a voz de uma fonoaudióloga da equipe. Publicada ao lado da
+// A frase-modelo é a voz de uma fonoaudióloga que colaborou com o estudo. Publicada ao lado da
 // página, no GitHub Pages, ficaria ao alcance de qualquer pessoa com o endereço.
 // Por isso ela vem do receptor, no mesmo GET da agenda, só para um link válido
 // (`voz_modelo=1`), e a página confere cada arquivo antes de tocar:

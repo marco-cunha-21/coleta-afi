@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>Gravação — estudo AFI</title>
+<title>Gravação do estudo AFI</title>
 <!--
   Página de coleta: mostra os pictogramas de cada frase, grava pela Web Audio API
   (nunca por MediaRecorder) e envia cada gravação ao endereço de envio informado no
@@ -34,7 +34,7 @@
   body { margin:0; font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;
          color:var(--tinta); background:var(--papel);
          display:flex; flex-direction:column; min-height:100dvh; }
-  /* topo — do adolescente */
+  /* topo: do adolescente */
   /* A figura é a tarefa e tem de ocupar a tela: os pictogramas dividem a largura
      disponível e só param de crescer no limite da altura. */
   #palco { flex:1; display:flex; align-items:center; justify-content:center;
@@ -44,7 +44,7 @@
            border-radius:16px; background:#fff; display:flex; align-items:center;
            justify-content:center; font-size:clamp(48px,16vw,140px); overflow:hidden; }
   .picto img { width:100%; height:100%; object-fit:contain; padding:6%; }
-  /* rodapé — da família */
+  /* rodapé: da família */
   /* A faixa branca vai de ponta a ponta; o conteúdo fica numa coluna de até 560px,
      centralizada, para os campos e botões não esticarem no computador. No celular
      nada muda. */
@@ -131,7 +131,7 @@
              placeholder="ex.: apoiado na mesa" autocomplete="off"></label></div>
     <div><label>Algo diferente hoje?
       <input type="text" id="diferente" maxlength="120"
-             placeholder="ex.: resfriado — ou em branco"
+             placeholder="ex.: resfriado (ou deixe em branco)"
              autocomplete="off"></label></div>
     <button id="comecar_sessao">Começar a sessão</button>
   </fieldset>
@@ -257,7 +257,7 @@ const TEXTOS_DOS_AVISOS_DO_AMBIENTE = {
     "Parece que há um fone sem fio ligado. Se der, desligue o fone e use o microfone " +
     "do celular. Pode continuar.",
 };
-// Voz-modelo definitiva: as doze frases gravadas por uma fonoaudióloga da equipe
+// Voz-modelo definitiva: as doze frases gravadas por uma fonoaudióloga que colaborou com o estudo
 // em 07/10/2026, uma tomada por frase escolhida pelo pesquisador entre três
 // (decisão de 07/10/2026, 19h44). Procedência e processamento de cada arquivo:
 // `voz_modelo/MANIFESTO.json`. Desde 16/11/2026 (decisão do pesquisador) os .wav
@@ -485,7 +485,7 @@ function faltaConfiguracao(rotulo, pictograma) {
   posicaoEl.textContent = "";
   instrucaoEl.textContent =
     "Não consigo mostrar as figuras desta frase, então não dá para gravar agora. " +
-    "Não é nada que você tenha feito — falta uma configuração do nosso lado. " +
+    "Não é nada que você tenha feito. Falta uma configuração do nosso lado. " +
     "Avise quem te enviou o link.";
   esconderToques();
   apos.classList.add("oculto");
@@ -1117,7 +1117,7 @@ document.getElementById("enviar").addEventListener("click", async () => {
       } catch (_) { /* sem agenda: cai no aviso abaixo */ }
     }
     const motivo = (e && e.message && ehRecusaDoServidor) ? e.message
-      : "A conexão caiu antes de o arquivo chegar. Confira a internet e toque em enviar de novo — a gravação continua aqui.";
+      : "A conexão caiu antes de o arquivo chegar. Confira a internet e toque em enviar de novo. A gravação continua aqui.";
     // se o motivo do servidor já diz "grave de novo", a tela não repete a frase
     const jaDiz = /de novo|regrave/i.test(motivo);
     falhaTecnicaDaTomada = ehRecusaDoServidor ? "recusa_do_servidor" : "falha_de_conexao";
@@ -1234,8 +1234,8 @@ if (!PESSOA || !ENVIO || !SEGREDO) {
   // Sem destino configurado, a página não grava. O link incompleto acontece de
   // verdade (aplicativo de mensagem corta o endereço), e a tela diz o que fazer
   // em vez de ficar parada em "carregando…".
-  telaCheia("", "Este link chegou incompleto. Peça o link de novo a quem te enviou — " +
-    "às vezes o aplicativo de mensagem corta o endereço.");
+  telaCheia("", "Este link chegou incompleto. Peça o link de novo a quem te enviou. " +
+    "Às vezes o aplicativo de mensagem corta o endereço.");
 } else {
   // quando o receptor explica (link inválido, por exemplo), a família lê o motivo
   liberadaParaEstaPessoa()
