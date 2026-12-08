@@ -37,6 +37,7 @@ São 264 gravações por participante. A página aceita uma sessão por dia.
 | `trava_de_participante.js` | Trava que mantém fechada a sessão de participante real enquanto algo do protocolo estiver marcado como não definido |
 | `diagnostico.html`, `diagnostico_microfone.js` | Tela de engenharia que lê as configurações de microfone que o navegador aplicou |
 | `protocolo.json` | Frases, pictogramas, sessões e limites de exclusão |
+| `apps_script/Codigo.gs` | O receptor: confere cada envio e guarda a gravação |
 | `pictogramas/` | Os pictogramas da ARASAAC, com `MANIFESTO.json` (identificador, origem e SHA-256 de cada arquivo) |
 
 Algumas decisões de projeto:
@@ -48,7 +49,7 @@ Algumas decisões de projeto:
 - **Voz-modelo não publicada.** As gravações da frase-modelo não estão neste repositório. O receptor as entrega só a um link válido, e a página confere cada arquivo contra o SHA-256 registrado antes de tocar.
 - **Códigos de engenharia.** Códigos no formato `ENG###` servem para ensaio de bancada e nunca são tratados como participantes.
 
-O receptor é um aplicativo web do Google Apps Script que roda na conta do projeto e guarda cada gravação na pasta do projeto no Drive.
+O receptor (`apps_script/Codigo.gs`) é um aplicativo web do Google Apps Script que roda na conta do projeto e guarda cada gravação na pasta do projeto no Drive, com nome de arquivo pseudonimizado. Antes de escrever qualquer coisa, ele confere a chave da família, o código do participante contra o grupo, e a sessão, o conjunto e a repetição contra o protocolo. Os identificadores das pastas e as chaves são propriedades do script e não estão no código. `VERSAO_DO_RECEPTOR` são os 12 primeiros dígitos do SHA-256 do arquivo sem essa linha, e o receptor a devolve na resposta de diagnóstico, para que a versão implantada possa ser comparada com esta.
 
 ## Versão usada na coleta
 

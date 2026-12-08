@@ -37,6 +37,7 @@ That gives 264 recordings per participant. One session per day is accepted.
 | `trava_de_participante.js` | Lock that keeps a real participant's session closed while anything in the protocol is still marked as undefined |
 | `diagnostico.html`, `diagnostico_microfone.js` | Engineering screen that reads back the microphone settings the browser applied |
 | `protocolo.json` | Phrases, pictograms, sessions and exclusion thresholds |
+| `apps_script/Codigo.gs` | The receiver: checks each upload and stores it |
 | `pictogramas/` | The ARASAAC pictograms, with `MANIFESTO.json` (identifier, source and SHA-256 of each file) |
 
 Some design decisions:
@@ -48,7 +49,7 @@ Some design decisions:
 - **Model voice not published.** The recordings of the model phrase are not in this repository. The receiver delivers them only to a valid link, and the page checks each file against its registered SHA-256 before playing it.
 - **Engineering codes.** Codes of the form `ENG###` are for bench rehearsal and are never treated as participants.
 
-The receiver is a Google Apps Script web app that runs in the project account and stores each recording in the project's Drive folder.
+The receiver (`apps_script/Codigo.gs`) is a Google Apps Script web app that runs in the project account and stores each recording in the project's Drive folder, under a pseudonymized file name. It checks the family's key, the participant code against the group, and the session, set and repetition against the protocol before writing anything. The folder identifiers and the keys are script properties and are not in the code. `VERSAO_DO_RECEPTOR` is the first 12 digits of the SHA-256 of the file without that line, and the receiver returns it in its diagnostic response, so that the deployed version can be compared with this one.
 
 ## Version used in data collection
 
