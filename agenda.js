@@ -368,8 +368,25 @@ export function resumoNaPagina(config, pessoa, retorno, hoje) {
     feitas: todas.filter((p) => Number(p.sessao) === Number(proxima.sessao)).length
       - faltando.filter((p) => Number(p.sessao) === Number(proxima.sessao)).length,
   } : null;
+  // Relato da sessão: a pergunta sobre ajuda além da frase-modelo é feita depois da
+  // sessão. Pendente é a primeira sessão completa sem relato no receptor. Se o receptor
+  // não devolve `relatos`, a página não pergunta.
+  let relatoPendente = null;
+  const relatos = retorno && retorno.relatos;
+  if (relatos && typeof relatos === "object" && !Array.isArray(relatos)) {
+    const sessoes = [...new Set(todas.map((p) => Number(p.sessao)))].sort((a, b) => a - b);
+    for (const s of sessoes) {
+      const completa = !faltando.some((p) => Number(p.sessao) === s);
+      const comecou = recebidas.some((g) => Number(g.sessao) === s);
+      if (completa && comecou && !Object.prototype.hasOwnProperty.call(relatos, String(s))) {
+        relatoPendente = s;
+        break;
+      }
+    }
+  }
   return {
     pessoa,
+    relato_pendente: relatoPendente,
     total: todas.length,
     faltam: faltando.length,
     concluidas: todas.length - faltando.length,

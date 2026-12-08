@@ -10,9 +10,9 @@ Cada frase aparece como um pictograma da ARASAAC ou uma sequência curta de pict
 
 1. **Ouvir**: o celular fala a frase-modelo.
 2. **Gravar**: o microfone abre quando o adolescente está pronto.
-3. **Parar**: a gravação termina, e a família pode ouvir, enviar ou gravar de novo se algo técnico atrapalhou.
+3. **Parar**: a gravação termina, e a família pode ouvir e enviar. Nas sessões de treino, a família pode gravar de novo se algo atrapalhou. Nas sessões 3 a 6, gravar de novo só é liberado depois de uma falha que a própria página viu: o receptor recusou o envio ou a conexão caiu.
 
-O botão Gravar só destrava depois de a frase-modelo tocar naquela tomada.
+O botão Gravar só destrava depois de a frase-modelo tocar naquela tomada. Antes de cada sessão a página pergunta o aparelho, o cômodo e a posição do celular, com respostas fechadas, menos o modelo do aparelho. Depois da última gravação de cada sessão, pergunta se o adolescente teve alguma ajuda além da frase-modelo.
 
 ## Protocolo
 
@@ -49,7 +49,7 @@ Algumas decisões de projeto:
 - **Voz-modelo não publicada.** As gravações da frase-modelo não estão neste repositório. O receptor as entrega só a um link válido, e a página confere cada arquivo contra o SHA-256 registrado antes de tocar.
 - **Códigos de engenharia.** Códigos no formato `ENG###` servem para ensaio de bancada e nunca são tratados como participantes.
 
-O receptor (`apps_script/Codigo.gs`) é um aplicativo web do Google Apps Script que roda na conta do projeto e guarda cada gravação na pasta do projeto no Drive, com nome de arquivo pseudonimizado. Antes de escrever qualquer coisa, ele confere a chave da família, o código do participante contra o grupo, e a sessão, o conjunto e a repetição contra o protocolo. Os identificadores das pastas e as chaves são propriedades do script e não estão no código. `VERSAO_DO_RECEPTOR` são os 12 primeiros dígitos do SHA-256 do arquivo sem essa linha, e o receptor a devolve na resposta de diagnóstico, para que a versão implantada possa ser comparada com esta.
+O receptor (`apps_script/Codigo.gs`) é um aplicativo web do Google Apps Script que roda na conta do projeto e guarda cada gravação na pasta do projeto no Drive, com nome de arquivo pseudonimizado. Antes de escrever qualquer coisa, ele confere a chave da família, o código do participante contra o grupo, e a sessão, o conjunto e a repetição contra o protocolo. Também guarda a resposta da família sobre ajuda depois de cada sessão. Os identificadores das pastas e as chaves são propriedades do script e não estão no código. `VERSAO_DO_RECEPTOR` são os 12 primeiros dígitos do SHA-256 do arquivo sem essa linha, e o receptor a devolve na resposta de diagnóstico, para que a versão implantada possa ser comparada com esta.
 
 ## Versão usada na coleta
 

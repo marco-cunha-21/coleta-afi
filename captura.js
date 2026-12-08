@@ -739,3 +739,14 @@ export function encerrarTomada({ modeloLigado, microfone, fechar }) {
   fechar(microfone);
   return null;
 }
+
+// Nova tomada por sessão. Nas sessões de treino (1 e 2), a família pode gravar de novo
+// quando algo atrapalhou. Nas sessões 3 a 6, "Gravar de novo" só funciona depois de uma
+// falha técnica que a página viu na tomada: recusa do receptor ou queda do envio.
+export const SESSOES_SO_COM_FALHA_TECNICA = [3, 4, 5, 6];
+export const FALHAS_QUE_LIBERAM_NOVA_TOMADA = ["recusa_do_servidor", "falha_de_conexao"];
+
+export function podeGravarDeNovo(sessao, falhaTecnica) {
+  if (!SESSOES_SO_COM_FALHA_TECNICA.includes(Number(sessao))) return true;
+  return FALHAS_QUE_LIBERAM_NOVA_TOMADA.includes(falhaTecnica);
+}

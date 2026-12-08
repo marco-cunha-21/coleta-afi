@@ -10,9 +10,9 @@ Each phrase is shown as one ARASAAC pictogram or a short sequence of pictograms,
 
 1. **Ouvir** (Listen): the phone plays the model phrase.
 2. **Gravar** (Record): the microphone opens when the adolescent is ready.
-3. **Parar** (Stop): the recording ends, and the family can listen to it, send it, or record again if something technical got in the way.
+3. **Parar** (Stop): the recording ends, and the family can listen to it and send it. In the training sessions the family can record again if something got in the way. In sessions 3 to 6, recording again is enabled only after a failure that the page itself saw: the receiver refused the upload or the connection dropped.
 
-Recording is only unlocked after the model phrase has played for that take.
+Recording is only unlocked after the model phrase has played for that take. Before each session the page asks about the phone, the room and the position of the phone, with closed choices for all but the phone model. After the last recording of each session it asks whether the adolescent had any help beyond the model phrase.
 
 ## Protocol
 
@@ -49,7 +49,7 @@ Some design decisions:
 - **Model voice not published.** The recordings of the model phrase are not in this repository. The receiver delivers them only to a valid link, and the page checks each file against its registered SHA-256 before playing it.
 - **Engineering codes.** Codes of the form `ENG###` are for bench rehearsal and are never treated as participants.
 
-The receiver (`apps_script/Codigo.gs`) is a Google Apps Script web app that runs in the project account and stores each recording in the project's Drive folder, under a pseudonymized file name. It checks the family's key, the participant code against the group, and the session, set and repetition against the protocol before writing anything. The folder identifiers and the keys are script properties and are not in the code. `VERSAO_DO_RECEPTOR` is the first 12 digits of the SHA-256 of the file without that line, and the receiver returns it in its diagnostic response, so that the deployed version can be compared with this one.
+The receiver (`apps_script/Codigo.gs`) is a Google Apps Script web app that runs in the project account and stores each recording in the project's Drive folder, under a pseudonymized file name. It checks the family's key, the participant code against the group, and the session, set and repetition against the protocol before writing anything. It also stores the family's answer about help after each session. The folder identifiers and the keys are script properties and are not in the code. `VERSAO_DO_RECEPTOR` is the first 12 digits of the SHA-256 of the file without that line, and the receiver returns it in its diagnostic response, so that the deployed version can be compared with this one.
 
 ## Version used in data collection
 

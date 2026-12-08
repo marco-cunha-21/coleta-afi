@@ -43,7 +43,7 @@ var TAMANHO_MAXIMO_BYTES = 20 * 1024 * 1024;
 // Identificador deste código: os 12 primeiros dígitos do SHA-256 do arquivo sem a
 // linha abaixo. O diagnóstico o devolve, para comparar a versão implantada com a do
 // repositório.
-var VERSAO_DO_RECEPTOR = '6ae67ea98b6a';
+var VERSAO_DO_RECEPTOR = 'f2435b2cfd03';
 
 // Protocolo das sessões que o receptor confere. É cópia de `coleta.sessoes` do
 // `protocolo.json`. O receptor grava o `conjunto` do protocolo e recusa envio marcado
@@ -155,7 +155,7 @@ function _conferirProtocolo(sessao, conjunto, repeticao) {
   if (!(String(sessao) === String(s) && esperado)) {
     throw new Error(
       'A gravação não foi guardada: a sessão ' + sessao + ' não existe no ' +
-      'protocolo. Não é nada que a família tenha feito — a página monta esse ' +
+      'protocolo. Não é nada que a família tenha feito. A página monta esse ' +
       'campo sozinha. Avise quem enviou o link.');
   }
   if (String(conjunto) !== esperado.conjunto) {
@@ -163,7 +163,7 @@ function _conferirProtocolo(sessao, conjunto, repeticao) {
       'A sessão ' + s + ' é de ' + esperado.conjunto + ' pelo protocolo, mas o ' +
       'envio chegou marcado como \'' + conjunto + '\'. A gravação NÃO foi salva: ' +
       'gravar com o conjunto errado misturaria treino e teste. Não é nada que a ' +
-      'família tenha feito — a página monta esse campo sozinha. Avise quem ' +
+      'família tenha feito. A página monta esse campo sozinha. Avise quem ' +
       'enviou o link.');
   }
   var r = Number(repeticao);
@@ -422,6 +422,8 @@ function doPost(e) {
       return _resposta({ confirmado: false, erro: 'Envio vazio. Grave de novo.' });
     }
     var envio = JSON.parse(e.postData.contents);
+    // Relato da sessão (pré-registro, campos 11 e 16): não é gravação.
+    if (envio && envio.tipo === 'relato_da_sessao') return _receberRelato(envio);
 
     for (var i = 0; i < CAMPOS_OBRIGATORIOS.length; i++) {
       var c = CAMPOS_OBRIGATORIOS[i];
@@ -429,7 +431,7 @@ function doPost(e) {
         return _resposta({
           confirmado: false,
           erro: 'O envio não trouxe: ' + c + '. A página monta esses campos ' +
-                'sozinha — se algum faltou, é defeito dela, não da família.'
+                'sozinha. Se algum faltou, o defeito é da página.'
         });
       }
     }
@@ -652,7 +654,7 @@ function doGet(e) {
       return _resposta({ pessoa: String(p.pessoa), voz_modelo: _vozModelo() });
     }
     return _resposta({ pessoa: String(p.pessoa), recebidas: _recebidas(p.pessoa),
-                       canais: _canais(p.pessoa) });
+                       canais: _canais(p.pessoa), relatos: _relatos(p.pessoa) });
   } catch (erro) {
     return _resposta({ erro: String((erro && erro.message) || erro) });
   }
@@ -811,12 +813,102 @@ function _canais(pessoa) {
 }
 
 /**
- * Revoga o link de uma família. Roda no editor do Apps Script. Não apaga gravação:
- * só impede envios novos daquele link.
+ * Relato da sessão: a família informa, depois da sessão, se o adolescente teve ajuda
+ * além da frase-modelo ("sim" ou "nao"). Fica guardado em
+ * `<pessoa>/sessao_<n>/<pessoa>_s<n>_relato_da_sessao.json` e numa propriedade, para a
+ * página saber que já foi respondido. Vale o primeiro relato da sessão. Outro envio
+ * para a mesma sessão é confirmado sem trocar o guardado.
+ */
+var RESPOSTAS_DA_AJUDA = ['sim', 'nao'];
+
+function _chaveDoRelato(pessoa, sessao) {
+  return 'RELATO_' + String(pessoa) + '_s' + String(sessao);
+}
+
+function _receberRelato(envio) {
+  _validarPseudonimo(envio.pessoa);
+  if (!_segredoConfere(envio.pessoa, envio.segredo)) {
+    return _resposta({ confirmado: false,
+                       erro: 'Link inválido. Peça o link novo a quem te enviou.' });
+  }
+  var sessao = Number(envio.sessao);
+  if (!PROTOCOLO_DAS_SESSOES[sessao]) {
+    return _resposta({ confirmado: false,
+      erro: 'A sessão do relato não existe no protocolo. Não é nada que a família tenha ' +
+            'feito: avise quem enviou o link.' });
+  }
+  var ajuda = String(envio.ajuda_alem_do_modelo || '');
+  if (RESPOSTAS_DA_AJUDA.indexOf(ajuda) < 0) {
+    return _resposta({ confirmado: false, erro: 'Escolha Sim ou Não.' });
+  }
+  var trava = LockService.getScriptLock();
+  if (!trava.tryLock(20000)) {
+    return _resposta({ confirmado: false,
+      erro: 'O sistema está ocupado. Espere alguns segundos e envie de novo.' });
+  }
+  try {
+    var chave = _chaveDoRelato(envio.pessoa, sessao);
+    if (_propriedades().getProperty(chave)) {
+      return _resposta({ confirmado: true, ja_existia: true });
+    }
+    var pasta = _pasta(_propriedade(PROPRIEDADE_DA_PASTA), envio.pessoa, sessao);
+    var nome = String(envio.pessoa) + '_s' + sessao + '_relato_da_sessao.json';
+    if (!pasta.getFilesByName(nome).hasNext()) {
+      pasta.createFile(Utilities.newBlob(JSON.stringify({
+        pessoa: String(envio.pessoa), sessao: sessao, tipo: 'relato_da_sessao',
+        ajuda_alem_do_modelo: ajuda, recebido_em: new Date().toISOString()
+      }, null, 1), 'application/json', nome));
+    }
+    _propriedades().setProperty(chave, ajuda);
+    return _resposta({ confirmado: true, ja_existia: false });
+  } finally {
+    trava.releaseLock();
+  }
+}
+
+/** {"<sessão>": "sim" | "nao"}: os relatos já guardados. */
+function _relatos(pessoa) {
+  var prefixo = 'RELATO_' + String(pessoa) + '_s';
+  var chaves = _propriedades().getKeys();
+  var saida = {};
+  for (var i = 0; i < chaves.length; i++) {
+    if (chaves[i].indexOf(prefixo) !== 0) continue;
+    var sessao = chaves[i].slice(prefixo.length);
+    if (/^\d+$/.test(sessao)) saida[sessao] = String(_propriedades().getProperty(chaves[i]));
+  }
+  return saida;
+}
+
+/**
+ * Revoga o link de uma família e apaga as propriedades dela. Roda no editor do Apps
+ * Script.
+ *
+ * Apaga primeiro a chave, para nada novo chegar, e depois as propriedades que o
+ * receptor grava por sessão: `CANAL_<pessoa>_s<N>`, `INICIO_<pessoa>_s<N>` e
+ * `RELATO_<pessoa>_s<N>`. Só casa o código inteiro: revogar P001 não toca em P0011.
+ * Não apaga gravação no Drive.
  */
 function revogarParticipante(pessoa) {
-  _propriedades().deleteProperty(PREFIXO_DO_SEGREDO + String(pessoa));
-  return 'Segredo de ' + pessoa + ' removido. O link antigo deixa de funcionar.';
+  pessoa = String(pessoa);
+  _propriedades().deleteProperty(PREFIXO_DO_SEGREDO + pessoa);
+  var prefixos = ['CANAL_' + pessoa + '_s', 'INICIO_' + pessoa + '_s',
+                  'RELATO_' + pessoa + '_s'];
+  var chaves = _propriedades().getKeys();
+  var apagadas = 0;
+  for (var i = 0; i < chaves.length; i++) {
+    for (var j = 0; j < prefixos.length; j++) {
+      var resto = chaves[i].indexOf(prefixos[j]) === 0 ?
+        chaves[i].slice(prefixos[j].length) : null;
+      if (resto !== null && /^\d+$/.test(resto)) {
+        _propriedades().deleteProperty(chaves[i]);
+        apagadas++;
+        break;
+      }
+    }
+  }
+  return 'Segredo de ' + pessoa + ' removido, e ' + apagadas + ' propriedade(s) de ' +
+    'sessão apagada(s). O link antigo deixa de funcionar. As gravações no Drive ' +
+    'continuam lá: apague a pasta e esvazie a lixeira.';
 }
 
 /**

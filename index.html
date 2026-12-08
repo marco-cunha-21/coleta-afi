@@ -102,20 +102,51 @@
   -->
   <fieldset id="sessao_campos" class="oculto">
     <legend>Uma vez por sessão</legend>
-    <div><label>Em que aparelho?
+    <!-- Pré-registro, campo 11: metadados com o código, sem nome; campo 16 pede aparelho,
+         cômodo, posição e se há algo diferente no dia. Só o aparelho é texto (a marca e o
+         modelo decidem a plataforma, Protocolo, seção 4); o resto é escolha fechada. -->
+    <p>Não escreva nomes de pessoas.</p>
+    <div><label>Em que aparelho? Marca e modelo do celular.
       <input type="text" id="aparelho" maxlength="60"
-             placeholder="ex.: celular da mãe" autocomplete="off"></label></div>
+             placeholder="ex.: iPhone 12, Galaxy A14, Moto G84" autocomplete="off"></label></div>
     <div><label>Em que cômodo?
-      <input type="text" id="comodo" maxlength="60"
-             placeholder="ex.: quarto, sala" autocomplete="off"></label></div>
+      <select id="comodo">
+        <option value="">escolha</option>
+        <option value="sala">Sala</option>
+        <option value="quarto">Quarto</option>
+        <option value="cozinha">Cozinha</option>
+        <option value="escritorio">Escritório</option>
+        <option value="consultorio">Consultório</option>
+        <option value="outro">Outro</option>
+      </select></label></div>
     <div><label>Onde o celular fica?
-      <input type="text" id="posicao_aparelho" maxlength="60"
-             placeholder="ex.: apoiado na mesa" autocomplete="off"></label></div>
-    <div><label>Algo diferente hoje?
-      <input type="text" id="diferente" maxlength="120"
-             placeholder="ex.: resfriado (ou deixe em branco)"
-             autocomplete="off"></label></div>
+      <select id="posicao_aparelho">
+        <option value="">escolha</option>
+        <option value="apoiado">Apoiado na mesa ou num suporte</option>
+        <option value="na_mao">Na mão de alguém</option>
+        <option value="outro">Outro</option>
+      </select></label></div>
+    <div><label>Algo diferente hoje? (opcional)
+      <select id="diferente">
+        <option value="">sem resposta</option>
+        <option value="nao">Não</option>
+        <option value="sim">Sim</option>
+      </select></label></div>
     <button id="comecar_sessao">Começar a sessão</button>
+  </fieldset>
+
+  <!-- Pré-registro, campos 11 e 16: a ajuda além da frase-modelo é relatada uma vez por
+       sessão, depois dela, sobre o que houve. Resposta fechada, sem texto livre. -->
+  <fieldset id="relato_campos" class="oculto">
+    <legend>Sobre a sessão que terminou</legend>
+    <div><label>Nesta sessão, o adolescente teve alguma ajuda além da frase do celular?
+      Ajuda para ficar confortável, que não mostra a frase, pode.
+      <select id="ajuda">
+        <option value="">escolha</option>
+        <option value="nao">Não</option>
+        <option value="sim">Sim</option>
+      </select></label></div>
+    <button id="enviar_relato">Enviar resposta</button>
   </fieldset>
 
   <fieldset id="condicoes" class="oculto">
@@ -171,7 +202,7 @@ import { abrirMicrofone, gravador, gravadorComPreRolagem, escreverWav, paraBase6
          AVISO_RUIDO_ALTO, AVISO_ENTRADA_BLUETOOTH,
          destravarModelo, chaveDoContador, armazemDoNavegador,
          lerContador, guardarContador, apagarContador,
-         MOTIVO_SEM_FALHA_VISTA, consultarAgenda,
+         MOTIVO_SEM_FALHA_VISTA, consultarAgenda, podeGravarDeNovo,
          conferirVozModelo, FalhaDaVozModelo, PRAZO_DA_VOZ_MODELO_MS } from "./captura.js";
 import { motivosDaTrava, ehEngenharia } from "./trava_de_participante.js";
 import { resumoNaPagina, dataLocal, dataParaAFamilia } from "./agenda.js";
@@ -231,6 +262,10 @@ const INSTRUCAO_ANTES_DE_GRAVAR =
 const INSTRUCAO_DEPOIS_DE_GRAVAR =
   "Ouça para conferir se gravou. Grave de novo só se algo atrapalhou: barulho forte, " +
   "interrupção ou falha do celular. Nunca por causa de como ele falou.";
+// Sessões 3 a 6: a instrução não oferece gravar de novo.
+const INSTRUCAO_DEPOIS_DE_GRAVAR_SEM_NOVA_TOMADA =
+  "Ouça para conferir se gravou e toque em Enviar. Nesta parte cada gravação vale como " +
+  "saiu, mesmo as que não ficaram boas. Se teve barulho ou interrupção, marque a caixa.";
 // Rótulos dos dois botões e do estado de gravação.
 const ROTULO_OUVIR = "Ouvir";
 const ROTULO_DO_BOTAO = "Gravar";
@@ -461,6 +496,13 @@ async function carregarAgenda() {
       document.getElementById(id).value = "";
     }
   }
+  // A sessão que terminou ainda sem relato: a pergunta vem antes de tudo, inclusive antes
+  // da sessão seguinte, até ser respondida (o receptor guarda a resposta).
+  if (resumo.relato_pendente) {
+    mostrarRelato(resumo.relato_pendente);
+    return;
+  }
+  relatoCampos.classList.add("oculto");
   if (resumo.concluida) {
     // Fim do estudo inteiro.
     telaCheia(`${resumo.concluidas} de ${resumo.total} gravações`,
@@ -524,6 +566,69 @@ async function carregarAgenda() {
     }
   }
 }
+
+// ── Relato da sessão ────────────────────────────────────────────────────
+// Depois da última gravação da sessão, a página pergunta se houve ajuda além da
+// frase-modelo. A resposta fica no navegador até o receptor confirmar. Depois de
+// confirmada, o receptor a guarda e a página não pergunta de novo.
+const relatoCampos = document.getElementById("relato_campos");
+let relatoDaSessao = null;
+const chaveDoRelato = (s) => "afi_relato|" + PESSOA + "|" + s;
+function lerRelatoGuardado(s) {
+  try { return (globalThis.localStorage && localStorage.getItem(chaveDoRelato(s))) || ""; }
+  catch (_) { return ""; }
+}
+function guardarRelato(s, valor) {
+  try {
+    if (!globalThis.localStorage) return;
+    if (valor) localStorage.setItem(chaveDoRelato(s), valor);
+    else localStorage.removeItem(chaveDoRelato(s));
+  } catch (_) { /* sem armazenamento: a resposta fica só na tela */ }
+}
+function mostrarRelato(s) {
+  relatoDaSessao = s;
+  palco.classList.add("oculto");
+  esconderToques();
+  apos.classList.add("oculto");
+  condicoes.classList.add("oculto");
+  document.getElementById("sessao_campos").classList.add("oculto");
+  verFraseEl.classList.add("oculto");
+  posicaoEl.textContent = `Sessão ${s} terminou`;
+  instrucaoEl.textContent = "Uma pergunta sobre a sessão que terminou.";
+  document.getElementById("ajuda").value = lerRelatoGuardado(s);
+  relatoCampos.classList.remove("oculto");
+}
+document.getElementById("ajuda").addEventListener("change", () => {
+  if (relatoDaSessao) guardarRelato(relatoDaSessao, document.getElementById("ajuda").value);
+});
+document.getElementById("enviar_relato").addEventListener("click", async () => {
+  const valor = document.getElementById("ajuda").value;
+  if (valor !== "sim" && valor !== "nao") {
+    aviso("Escolha Sim ou Não.", true);
+    return;
+  }
+  const botao = document.getElementById("enviar_relato");
+  botao.disabled = true;
+  try {
+    const resposta = await enviarGravacao(ENVIO, {
+      tipo: "relato_da_sessao", pessoa: PESSOA, segredo: SEGREDO, sessao: relatoDaSessao,
+      ajuda_alem_do_modelo: valor });
+    if (!(resposta && resposta.confirmado)) {
+      aviso((resposta && resposta.erro) || "A resposta não chegou. Toque em enviar de novo.",
+            true);
+      return;
+    }
+    guardarRelato(relatoDaSessao, "");
+    relatoDaSessao = null;
+    relatoCampos.classList.add("oculto");
+    aviso("");
+    await carregarAgendaComNovaConsulta();
+  } catch (e) {
+    aviso("A resposta não chegou. Confira a internet e toque em enviar de novo.", true);
+  } finally {
+    botao.disabled = false;
+  }
+});
 
 // As condições da sessão, preenchidas uma vez e usadas em todas as gravações dela.
 // Regravar não as limpa.
@@ -715,7 +820,8 @@ principal.addEventListener("click", async () => {
     esconderToques();
     apos.classList.remove("oculto");
     condicoes.classList.remove("oculto");   // só agora: o fato já aconteceu
-    instrucaoEl.textContent = INSTRUCAO_DEPOIS_DE_GRAVAR;
+    instrucaoEl.textContent = podeRegravar() ? INSTRUCAO_DEPOIS_DE_GRAVAR
+      : INSTRUCAO_DEPOIS_DE_GRAVAR_SEM_NOVA_TOMADA;
     // pico no teto: aviso sem bloquear
     aviso(saturacaoDaTomada && saturacaoDaTomada.pico >= TETO_DE_AMOSTRA
           ? AVISO_DE_SATURACAO : "");
@@ -845,21 +951,21 @@ function zerarTentativas() {
   falhaTecnicaDaTomada = null;
 }
 
-// Desligada. Ligada, impediria a regravação voluntária nos blocos de consistência e
-// de teste.
-const SEM_REGRAVACAO_VOLUNTARIA = false;
-const SESSOES_SEM_REGRAVACAO = [3, 4, 5, 6];
+// Sessões 3 a 6: "Gravar de novo" só funciona depois de uma falha técnica que a página
+// viu (`podeGravarDeNovo`, captura.js). No treino, a regravação é permitida e contada.
+const SEM_REGRAVACAO_VOLUNTARIA = true;
 
 function podeRegravar() {
   if (!SEM_REGRAVACAO_VOLUNTARIA) return true;
   if (!atual) return true;
-  return !SESSOES_SEM_REGRAVACAO.includes(Number(atual.sessao));
+  return podeGravarDeNovo(atual.sessao, falhaTecnicaDaTomada);
 }
 
 document.getElementById("regravar").addEventListener("click", () => {
   if (!podeRegravar()) {
-    aviso("Nesta parte a gente guarda todas as tentativas, mesmo as que não "
-      + "ficaram boas. Pode seguir para a próxima.", true);
+    aviso("Nesta parte cada gravação vale como saiu, mesmo as que não ficaram boas. "
+      + "Gravar de novo só funciona quando a página avisa que o envio falhou. "
+      + "Se teve barulho, marque a caixa. Pode seguir para a próxima.", true);
     return;
   }
   contarTentativa(falhaTecnicaDaTomada || "sem_motivo_tecnico_registrado");
