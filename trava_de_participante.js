@@ -1,39 +1,26 @@
 /**
  * Trava de participante real.
  *
- * O marcador "[A DEFINIR PELAS FONOAUDIÓLOGAS]" da regra do bloco não pode ir para família
- * real antes de ser trocado (em 07/10/2026 o texto da página passou a trazer os valores
- * fixados pelo pesquisador: pausa de 1 min entre blocos e limite de 15 min, e o marcador saiu).
- * Sem trava, um link com `?p=P001` abriria a sessão com pictogramas provisórios e sem o
- * subconjunto de consistência declarado, e a família gravaria. Enquanto houver entrada em
- * `coleta.validacao_pendente`, ela segura a sessão (em 07/10/2026, 18h34, o pesquisador deu
- * pictogramas e subconjunto como validados e as entradas saíram). Em 07/10/2026 à noite o
- * único motivo que restava era o valor do fim da fala cortada (criterios_da_classe_1); em
- * 08/10/2026 ele foi fixado em 0,1 s junto com a cauda depois de Parar, e a trava não tem mais
- * motivo pendente com o protocolo exportado. Esta função devolve a lista de motivos, em PT-BR,
- * pelos quais a sessão de participante real não pode abrir; lista vazia quer dizer que pode.
+ * `motivosDaTrava` devolve os motivos pelos quais a sessão de um participante real ainda
+ * não pode abrir. Lista vazia libera a sessão. Motivos possíveis: texto com o marcador
+ * "[A DEFINIR" à vista, pictograma provisório, subconjunto de consistência não declarado,
+ * entrada em `coleta.validacao_pendente`, critério técnico de exclusão sem valor, ritmo
+ * sem valor e voz-modelo definitiva ausente.
  *
- * O pseudônimo de bancada `ENG###` nunca é travado: é com ele que a página é ensaiada enquanto
- * o protocolo está provisório. Qualquer outro pseudônimo (`P###`, com ou sem
- * `g=afi`/`g=tipico`) é tratado como participante real.
+ * Códigos `ENG###` são de bancada e nunca são travados. Qualquer outro código (`P###`) é
+ * tratado como participante real.
  *
- * A trava não decide nada clínico: não escolhe pausa, teto, figura nem subconjunto, nem os
- * valores técnicos de exclusão. Ela só recusa enquanto essas coisas continuam marcadas como
- * não definidas.
- * É trava da página: quem abre o arquivo e muda o código passa por ela. O receptor tem as
- * próprias travas (`src/ensaio.py`, `exigir_bancada`).
+ * A trava só lê o que o protocolo declara como pendente; os valores são definidos fora
+ * daqui. Ela vale para a página. O receptor tem as próprias conferências.
  */
 
 export const MARCADOR_A_DEFINIR = "[A DEFINIR";
 export const PICTOGRAMA_PROVISORIO = "🚧";
 
 /**
- * O que ainda espera validação das fonoaudiólogas, em `coleta.validacao_pendente` no config
- * (exportado para o `protocolo.json`). Desde 06/10/2026 os pictogramas são ARASAAC
- * candidatos e o subconjunto de consistência é proposta: nenhum dos dois tem mais o marcador
- * "🚧" nem está ausente, então a trava precisa de outro sinal para continuar recusando. Cada
- * entrada com texto é um motivo; a entrada some do config quando as fonos confirmam.
- * A trava não decide o que foi validado: só lê o que o config declara pendente.
+ * Itens que ainda esperam validação, lidos de `coleta.validacao_pendente` no
+ * `protocolo.json`. Cada entrada com texto é um motivo de recusa. A entrada sai do
+ * protocolo quando a validação é confirmada.
  */
 export const VALIDACAO_PENDENTE = {
   pictogramas: "pictogramas candidatos",
@@ -43,7 +30,7 @@ export const VALIDACAO_PENDENTE = {
 export function pendenciasDeValidacao(protocolo) {
   const pendente = ((protocolo && protocolo.coleta) || {}).validacao_pendente;
   if (pendente == null) return [];
-  // formato inesperado não é "nada pendente": não saber não é "pode"
+  // formato inesperado conta como pendência
   if (typeof pendente !== "object" || Array.isArray(pendente)) return ["(formato ilegível)"];
   return Object.keys(pendente).filter((k) => {
     const v = pendente[k];
@@ -52,15 +39,10 @@ export function pendenciasDeValidacao(protocolo) {
 }
 
 /**
- * Critérios técnicos da falha de gravação que ainda não têm valor fixado. Sem eles, a
- * gravação saturada ou cortada não teria como ser excluída pela regra declarada, e a
- * coleta começaria com uma regra de exclusão incompleta. Os valores vêm de
- * `audio.criterios_da_classe_1` no `config.yaml`, exportados para o `protocolo.json`.
- * Desde 08/10/2026 (decisão do pesquisador, 10h45) a duração máxima não exclui: o valor
- * marca a gravação para a escuta (src/preprocess.py, `duracao_acima_do_limite`); a trava
- * continua exigindo que ele seja número, porque o sinal precisa de um limite.
- * A trava não escolhe valor: só exige que cada um seja número (ou um grupo de números,
- * como início e fim da fala cortada).
+ * Critérios técnicos de exclusão que ainda não têm valor, lidos de
+ * `criterios_da_classe_1` no `protocolo.json`. Cada um precisa ser número, ou um grupo de
+ * números (início e fim da fala cortada). A duração máxima não exclui a gravação: marca
+ * para a escuta. Mesmo assim o limite precisa estar definido.
  */
 export const CRITERIOS_DA_CLASSE_1 = {
   saturacao: "saturação",
@@ -83,11 +65,9 @@ export function criteriosDaClasse1SemValor(protocolo) {
 }
 
 /**
- * Ritmo da sessão sem valor fixado: o intervalo mínimo entre uma gravação confirmada e a
- * próxima frase-modelo, em `coleta.ritmo` no config. O valor é do pesquisador, com validação
- * das fonoaudiólogas por vir; a trava só exige que seja número não negativo.
- * Desde 08/10/2026 a folga depois da frase-modelo não existe mais: a família toca em Ouvir e
- * depois em Gravar, e o intervalo entre os dois é medido, não fixado (captura.js).
+ * Ritmo da sessão sem valor: o intervalo mínimo entre uma gravação confirmada e a próxima
+ * frase-modelo (`coleta.ritmo`). Precisa ser número não negativo. O intervalo entre Ouvir
+ * e Gravar é medido em `captura.js` e não tem valor fixo.
  */
 export const RITMO = {
   intervalo_ate_proxima_frase_ms: "intervalo até a próxima frase",
@@ -118,12 +98,8 @@ export function motivosDaTrava({ pessoa, grupo, textosVisiveis, protocolo,
                                  vozModeloDefinitiva = false }) {
   if (ehEngenharia(pessoa)) return [];
   const motivos = [];
-  // A página toca a frase-modelo. Participante real só grava quando a voz
-  // definitiva estiver na página (desde 07/10/2026 ela está: `voz_modelo/`,
-  // gravada por uma fonoaudióloga que colaborou com o estudo; a página passa `vozModeloDefinitiva`
-  // a partir de ENDERECO_DOS_MODELOS). Sem a voz, só a sintética provisória dos
-  // testes ENG### existe, e o motivo abaixo diz isso. Sem o argumento, o padrão
-  // é "pendente": não saber não é "pode".
+  // Participante real só grava com a voz-modelo definitiva. Sem o argumento, a voz
+  // conta como pendente.
   const semVozDefinitiva = () => {
     if (!vozModeloDefinitiva) {
       motivos.push("voz-modelo definitiva pendente (a página só tem a voz sintética "
@@ -135,7 +111,7 @@ export function motivosDaTrava({ pessoa, grupo, textosVisiveis, protocolo,
       + "(pausa entre blocos e tempo máximo da sessão)");
   }
   if (!protocolo || typeof protocolo !== "object") {
-    // sem protocolo não se confere nada, e não conferir não é "pode"
+    // sem protocolo não há como conferir, e a sessão não abre
     motivos.push("não consegui ler o protocolo (protocolo.json) para conferir os "
       + "pictogramas e o subconjunto de consistência");
     semVozDefinitiva();

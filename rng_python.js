@@ -1,20 +1,15 @@
 /**
  * MT19937 compatível com o `random` do Python, só o necessário para `shuffle`.
  *
- * Dois sorteios determinísticos de `src/agenda.py` passam por aqui:
+ * A agenda usa dois sorteios determinísticos, os mesmos do programa em Python:
  *
  *     random.Random("{semente_do_sorteio}|{pessoa}").shuffle(ordem)
  *         divisão das frases de consistência entre as sessões 3 e 4;
  *     random.Random("{semente_do_sorteio}|{pessoa}|sessao{N}").shuffle(ordem)
- *         ordem das frases dentro de cada sessão (decisão J4, 02/10).
+ *         ordem das frases dentro de cada sessão.
  *
- * É isso que torna "sorteado" e "pré-registrado" compatíveis: qualquer pessoa
- * com o config e o código reproduz a divisão, sem ninguém ter anotado o resultado.
- * Se a página calculasse a agenda com outro sorteio, ela pediria frases
- * diferentes das que o protocolo registra, e o participante gravaria um
- * protocolo que não é o dele. Por isso a reimplementação é fiel, não aproximada.
- *
- * O que precisa ser igual, e cada peça é uma chance de errar:
+ * Com a semente e o código do participante, qualquer pessoa reproduz a ordem. Para a
+ * página pedir as mesmas frases que o Python, seis peças precisam ser iguais:
  *   1. a semeadura de string do Python  (versão 2: bytes + sha512, big-endian)
  *   2. `init_by_array` do MT19937 original
  *   3. `genrand_uint32`
@@ -22,18 +17,15 @@
  *   5. `_randbelow(n)`         = rejeição por bit_length
  *   6. `shuffle`               = Fisher-Yates de trás para a frente
  *
- * Trocar a ordem do passo 6, ou usar `Math.random`, dá uma permutação
- * plausível e errada, e o erro é silencioso, porque o resultado parece um
- * sorteio. Só o teste de equivalência contra o Python pega.
- * Ver `tests/test_agenda_na_pagina.py`.
+ * Um erro em qualquer uma delas ainda produz uma permutação com cara de sorteio. Só a
+ * comparação com a saída do Python mostra a diferença.
  *
- * A divisão dos blocos é caminho reserva: quando a escolha clínica dos blocos
- * está registrada no config, ela tem precedência e aquele sorteio não roda. A
- * ordem das frases dentro da sessão roda sempre que há participante.
+ * Quando os blocos de consistência de um participante estão registrados no protocolo,
+ * eles prevalecem e o primeiro sorteio não roda. A ordem dentro da sessão roda sempre.
  */
 
-/** SHA-512 mínimo, porque a semeadura de string do Python passa por ele.
- *  Opera em BigInt de 64 bits, que é o tamanho da palavra do SHA-512. */
+/** SHA-512 mínimo, usado pela semeadura de string do Python.
+ *  Opera em BigInt de 64 bits, o tamanho da palavra do SHA-512. */
 const K512 = [
   "428a2f98d728ae22", "7137449123ef65cd", "b5c0fbcfec4d3b2f", "e9b5dba58189dbbc",
   "3956c25bf348b538", "59f111f1b605d019", "923f82a4af194f9b", "ab1c5ed5da6d8118",
@@ -126,7 +118,7 @@ class MT19937 {
     this.indice = 624;
   }
 
-  /** init_by_array do MT19937 original: é o que o Python usa para semente inteira. */
+  /** init_by_array do MT19937 original, que o Python usa para semente inteira. */
   init_by_array(chave) {
     this._init_genrand(19650218);
     let i = 1;
@@ -173,7 +165,7 @@ class MT19937 {
     return y >>> 0;
   }
 
-  /** getrandbits do Python, restrito a k ≤ 32, que é tudo que `shuffle` pede. */
+  /** getrandbits do Python, restrito a k ≤ 32, o bastante para `shuffle`. */
   getrandbits(k) {
     if (k <= 0) return 0;
     if (k > 32) throw new Error("getrandbits acima de 32 bits não é usado por shuffle.");
@@ -211,12 +203,9 @@ export class RandomPython {
 
   /** `_randbelow_with_getrandbits`: rejeição até cair abaixo de n.
    *
-   * O Python usa `k = n.bit_length()`, não `(n-1).bit_length()`. O comentário
-   * no CPython diz por quê: *"don't use (n-1) here because n can be 1"*.
-   * Para n=8 a diferença é 4 bits contra 3: o fluxo de bits sai alinhado
-   * diferente e a permutação inteira muda. O gerador continua idêntico; só o
-   * consumo muda, por isso os uint32 brutos podem bater com o Python e as
-   * permutações saírem todas erradas. */
+   * O Python usa `k = n.bit_length()`, e `(n-1).bit_length()` daria outro resultado.
+   * Para n=8 são 4 bits contra 3: o consumo de bits muda e a permutação inteira muda,
+   * mesmo com os uint32 brutos iguais aos do Python. */
   _randbelow(n) {
     if (!n) return 0;
     const bits = n.toString(2).length;          // bit_length(n)
@@ -225,7 +214,7 @@ export class RandomPython {
     return r;
   }
 
-  /** `random.shuffle`: Fisher-Yates de trás para a frente. A ordem importa. */
+  /** `random.shuffle`: Fisher-Yates de trás para a frente. */
   shuffle(lista) {
     for (let i = lista.length - 1; i > 0; i--) {
       const j = this._randbelow(i + 1);

@@ -1,52 +1,31 @@
-// Captura de áudio da página de coleta: abre o microfone, grava quadros crus
-// pela Web Audio API, escreve o WAV PCM 16 bits e envia a gravação ao receptor.
+// Captura de áudio: abre o microfone, grava quadros crus pela Web Audio API, escreve o
+// WAV PCM 16 bits e envia a gravação ao receptor.
 //
-// A página não usa MediaRecorder. Ele entrega o áudio já codificado (em geral,
-// opus), com codec escolhido pelo navegador e diferente entre aparelhos. A
-// compressão com perda e a compressão de faixa dinâmica alteram a envoltória
-// de amplitude, da qual o índice de variabilidade é calculado. Gravar quadros
-// crus e escrever o WAV aqui mantém o sinal sob controle.
+// A página não usa MediaRecorder, que entrega o áudio já codificado (em geral, opus),
+// com codec escolhido pelo navegador. A compressão com perda e a compressão de faixa
+// dinâmica alteram a envoltória de amplitude, da qual o índice de variabilidade é
+// calculado.
 //
-// O cabeçalho WAV é escrito à mão. O receptor lê cada arquivo com soundfile e
-// recusa o que não for legível, o que protege contra erro nesse cabeçalho.
+// O cabeçalho WAV é escrito aqui. Arquivo ilegível é recusado na ingestão.
 
 import { ritmoSemValorFixado } from "./trava_de_participante.js";
 
-// Pedidas ao getUserMedia, antes de qualquer gravação (pré-registro, campo 11).
-// O iOS pode não atendê-las. O pedido continua correto onde o navegador o
-// honra.
+// Pedidas ao getUserMedia antes de qualquer gravação. O iOS pode não atendê-las.
 export const FLAGS_DE_CAPTURA = {
   echoCancellation: false,
   noiseSuppression: false,
   autoGainControl: false,
 };
 
-// Pré-rolagem: a gravação começava 1 s antes de o estímulo aparecer, com a
-// tela vazia, para que o silêncio inicial tivesse duração conhecida e nenhum
-// movimento de busca articulatória pudesse começar antes de PRE_ROLAGEM_MS.
-// Esse desenho supunha que a pessoa ainda não tinha visto o que dizer.
+// Pré-rolagem: tempo gravado antes de o estímulo aparecer. Vale 0: a pessoa já ouviu a
+// frase-modelo quando a família toca em Gravar, e a gravação começa no toque. O
+// mecanismo (`gravadorComPreRolagem`) e o campo do envio continuam, para distinguir
+// gravações feitas com outro valor. O intervalo entre o fim da frase-modelo e o toque em
+// Gravar é medido em `iniciarTomada`.
 //
-// Desde 08/10/2026 (decisão do pesquisador, 05h41 a 05h46: fluxo em dois
-// toques, Ouvir e depois Gravar) a pessoa já ouviu a frase-modelo quando a
-// família toca em Gravar, e pode começar a falar a qualquer momento; a
-// pré-rolagem não garantia mais silêncio inicial (o campo 11 do pré-registro
-// já declarava isso). A análise do início não depende dela: o que
-// `inconsistencia/onset.py` (onset_por_consenso) exige a montante é o corte de
-// silêncio por energia (src/preprocess.py, cortar_silencio), que remove o
-// silêncio inicial de qualquer duração; nenhum módulo de análise lê
-// `pre_rolagem_ms`, que é só descrição da tomada no sidecar. Por isso o
-// valor passou a 0: a gravação começa no toque em Gravar e os pictogramas não
-// saem da tela. O mecanismo (`gravadorComPreRolagem`) e o campo do envio
-// continuam, para que gravações antigas (1 s) e novas (0) sejam distinguíveis.
-// O que substitui a duração conhecida do silêncio é o intervalo medido entre o
-// fim da frase-modelo e o toque em Gravar (`iniciarTomada`).
-//
-// Cauda: com a chave `CAUDA_APOS_PARAR` da página ligada, a gravação continua
-// CAUDA_MS depois do toque em Parar (`pararComCauda`), porque a família tende a
-// tocar Parar colado ao fim da fala e o fim da produção pode ficar de fora. A
-// cauda só acrescenta áudio; não corta nada. Ligada em 08/10/2026 com 500 ms
-// (decisão do pesquisador, 05h41 a 05h46); a tela mostra "Gravando..." durante
-// a cauda. O corte de silêncio da análise continua depois.
+// Cauda: a gravação continua CAUDA_MS depois do toque em Parar (`pararComCauda`), porque
+// a família tende a tocar em Parar colado ao fim da fala. A cauda só acrescenta áudio.
+// O corte de silêncio é feito depois, na análise.
 export const PRE_ROLAGEM_MS = 0;
 export const CAUDA_MS = 500;
 
@@ -81,16 +60,11 @@ export function gravador(fluxo, contexto) {
 }
 
 // Começa a gravar, espera `preRolagemMs` e só então chama `mostrarEstimulo()`.
-// A pré-rolagem permanece no áudio e vai marcada no envio, para que a análise
-// saiba onde termina o silêncio de duração conhecida.
 //
-// A pré-rolagem medida vai do início da gravação até o instante em que o
-// estímulo é mostrado, no relógio do AudioContext (o mesmo que conta o áudio
-// gravado). Ela é fixada quando o estímulo aparece, não em `parar()`: medida em
-// `parar()`, seria a duração inteira da tomada. Se a tomada parar antes de o
-// estímulo aparecer, não houve fim de pré-rolagem a medir, e o campo vai `null`
-// ao lado do nominal. O AudioContext pode começar suspenso e demorar a contar;
-// então o valor medido pode ficar abaixo do tempo de relógio decorrido.
+// A pré-rolagem medida vai do início da gravação até o instante em que o estímulo é
+// mostrado, no relógio do AudioContext. Se a tomada parar antes de o estímulo aparecer,
+// o campo vai `null` ao lado do nominal. O AudioContext pode começar suspenso, e o valor
+// medido pode ficar abaixo do tempo de relógio decorrido.
 export function gravadorComPreRolagem(fluxo, contexto, mostrarEstimulo,
                                       preRolagemMs = PRE_ROLAGEM_MS) {
   const base = gravador(fluxo, contexto);
@@ -109,8 +83,8 @@ export function gravadorComPreRolagem(fluxo, contexto, mostrarEstimulo,
       const amostras = base.parar();
       return {
         amostras,
-        // O valor nominal e o medido podem diferir: `setTimeout` não é pontual
-        // e o AudioContext pode demorar a iniciar. Os dois são enviados.
+        // `setTimeout` não é pontual e o AudioContext pode demorar a iniciar. O valor
+        // nominal e o medido são enviados.
         pre_rolagem_ms: preRolagemMs,
         pre_rolagem_medida_ms: medida,
       };
@@ -118,10 +92,9 @@ export function gravadorComPreRolagem(fluxo, contexto, mostrarEstimulo,
   };
 }
 
-// Para a gravação só depois de `caudaMs`, e mede a cauda efetiva: do toque em
-// Parar até o fim da captura. `setTimeout` não é pontual, por isso o valor
-// medido vai no envio ao lado do nominal. `esperar` e `agora` são injetáveis
-// para os testes.
+// Para a gravação depois de `caudaMs` e mede a cauda efetiva, do toque em Parar até o
+// fim da captura. O valor medido vai no envio ao lado do nominal. `esperar` e `agora`
+// são injetáveis para os testes.
 export async function pararComCauda(gravando, caudaMs = CAUDA_MS,
                                     { esperar = (ms) => new Promise((r) => setTimeout(r, ms)),
                                       agora = () => Date.now() } = {}) {
@@ -132,11 +105,9 @@ export async function pararComCauda(gravando, caudaMs = CAUDA_MS,
            cauda_medida_ms: Math.round(agora() - tocouParar) };
 }
 
-// Saturação: o teto é o maior valor que o WAV de 16 bits representa. Uma
-// amostra com módulo igual ou acima dele foi ceifada (ou está no limite), e a
-// forma de onda perde o pico. Devolve o pico (módulo máximo, em escala de 0 a
-// 1) e a fração das amostras no teto; a decisão (aviso, exclusão) fica com
-// quem chama.
+// Saturação: o teto é o maior valor que o WAV de 16 bits representa. Devolve o pico
+// (módulo máximo, de 0 a 1) e a fração das amostras no teto. Quem chama decide o que
+// fazer com a medida.
 export const TETO_DE_AMOSTRA = 32767 / 32768;
 
 export function medirSaturacao(amostras) {
@@ -151,30 +122,24 @@ export function medirSaturacao(amostras) {
 }
 
 // ---------------------------------------------------------------------------
-// Ambiente da sessão: medido uma vez, na abertura de cada sessão.
+// Ambiente da sessão, medido uma vez na abertura de cada sessão.
 //
-// Com a chave `AMBIENTE_NA_SESSAO` da página ligada, antes da primeira gravação
-// da sessão a página grava SILENCIO_DE_ABERTURA_MS de silêncio e monta uma
-// ficha com três coisas: o nível do ruído de fundo, as configurações que o
-// navegador aplicou ao microfone e a classe da entrada de áudio (Bluetooth ou
-// não). A ficha vai em todos os envios da sessão, para descrição e análise de
-// sensibilidade. Nada nela recusa gravação nem exclui participante: os avisos
-// são só texto na tela, e a sessão segue igual com ou sem eles.
+// Com a chave `AMBIENTE_NA_SESSAO` ligada, a página grava SILENCIO_DE_ABERTURA_MS de
+// silêncio antes da primeira gravação e monta uma ficha com o nível do ruído de fundo,
+// as configurações que o navegador aplicou ao microfone e a classe da entrada de áudio
+// (Bluetooth ou não). A ficha vai em todos os envios da sessão. Ela descreve a sessão e
+// não recusa gravação nem exclui participante.
 //
-// Privacidade: o rótulo do dispositivo pode trazer o nome do dono ("AirPods de
-// ..."). Ele é lido, classificado e descartado aqui dentro; a ficha só leva a
-// classe. `deviceId` e `groupId` também ficam fora: são identificadores estáveis
-// do aparelho por origem.
+// O rótulo do dispositivo pode trazer o nome do dono ("AirPods de ..."). Ele é lido,
+// classificado e descartado aqui; a ficha leva só a classe. `deviceId` e `groupId`
+// também ficam fora.
 export const SILENCIO_DE_ABERTURA_MS = 3000;
 
-// Limiar do aviso de ruído alto, em dBFS RMS. Sem valor de propósito: o nível
-// que atrapalha a medida ainda não foi medido nem escolhido, e um número posto
-// aqui pareceria critério. Enquanto for `null`, o ruído é medido e registrado,
-// e o aviso não aparece.
+// Limiar do aviso de ruído alto, em dBFS RMS. Ainda sem valor: enquanto for `null`, o
+// ruído é medido e registrado, e o aviso não aparece.
 export const LIMIAR_DE_RUIDO_DE_FUNDO_DBFS = null;
 
-// As configurações lidas de `track.getSettings()`. Só estas; o resto (em
-// especial `deviceId` e `groupId`) não entra na ficha.
+// Configurações lidas de `track.getSettings()`. As demais não entram na ficha.
 export const CONFIGURACOES_BOOLEANAS = ["echoCancellation", "noiseSuppression",
                                         "autoGainControl"];
 export const CONFIGURACOES_NUMERICAS = ["sampleRate", "channelCount", "sampleSize",
@@ -184,16 +149,15 @@ export const ENTRADA_BLUETOOTH = "bluetooth";
 export const ENTRADA_NAO_BLUETOOTH = "nao_bluetooth";
 export const ENTRADA_ROTULO_INDISPONIVEL = "rotulo_indisponivel";
 
-// Palavras que, no rótulo do dispositivo, indicam fone sem fio. "BT" só como
-// palavra inteira. É heurística: rótulo sem nenhuma delas não prova que a
-// entrada é o microfone do aparelho.
+// Palavras que, no rótulo do dispositivo, indicam fone sem fio. "BT" só como palavra
+// inteira. É heurística: a ausência delas não garante microfone do aparelho.
 const PADRAO_BLUETOOTH = /bluetooth|airpods|hands[- ]?free|\bBT\b/i;
 
 export const AVISO_RUIDO_ALTO = "ruido_alto";
 export const AVISO_ENTRADA_BLUETOOTH = "entrada_bluetooth";
 
-// dBFS relativo à amostra de módulo 1 (uma senoide de pico 1 dá RMS de -3,0
-// dBFS). Arredondado a 0,1 dB. Sinal todo zero não tem dB: devolve null.
+// dBFS relativo à amostra de módulo 1 (uma senoide de pico 1 dá RMS de -3,0 dBFS),
+// arredondado a 0,1 dB. Sinal todo zero devolve null.
 function emDbfs(valor) {
   return valor > 0 ? Math.round(200 * Math.log10(valor)) / 10 : null;
 }
@@ -211,8 +175,7 @@ export function medirRuidoDeFundo(amostras) {
     n_amostras: n,
     ruido_rms_dbfs: emDbfs(rms),
     ruido_pico_dbfs: emDbfs(pico),
-    // zero amostras ou todas zero: microfone mudo ou sem sinal; registrado,
-    // não interpretado
+    // sem amostras, ou todas zero: microfone mudo ou sem sinal
     sinal_nulo: n === 0 || pico === 0,
   };
 }
@@ -241,8 +204,8 @@ export function classificarEntrada(rotulo) {
   return PADRAO_BLUETOOTH.test(texto) ? ENTRADA_BLUETOOTH : ENTRADA_NAO_BLUETOOTH;
 }
 
-// Monta a ficha a partir do que foi lido. O rótulo entra só para ser
-// classificado; a ficha devolvida não o contém.
+// Monta a ficha a partir do que foi lido. O rótulo é só classificado e não entra na
+// ficha.
 export function montarFichaDoAmbiente({ amostras, taxa, duracaoMs, aplicado, rotulo,
                                         limiarDbfs = LIMIAR_DE_RUIDO_DE_FUNDO_DBFS }) {
   const ruido = medirRuidoDeFundo(amostras);
@@ -268,8 +231,8 @@ export function montarFichaDoAmbiente({ amostras, taxa, duracaoMs, aplicado, rot
   };
 }
 
-// Ficha de quando a medida não pôde ser feita (microfone negado, erro do
-// navegador). A sessão segue; a ficha diz por que ficou vazia.
+// Ficha de quando a medida não pôde ser feita (microfone negado, erro do navegador).
+// A sessão segue, e a ficha registra a classe da falha.
 export function fichaDeFalha(erro) {
   const motivo = String((erro && erro.message) || erro || "erro sem mensagem").slice(0, 200);
   return {
@@ -284,8 +247,8 @@ export function fichaDeFalha(erro) {
   };
 }
 
-// Grava o silêncio de abertura e monta a ficha. `gravar` e `esperar` são
-// injetáveis para os testes; no navegador são `gravador` e `setTimeout`.
+// Grava o silêncio de abertura e monta a ficha. `gravar` e `esperar` são injetáveis
+// para os testes.
 export async function medirAmbienteDaSessao({ microfone,
                                               duracaoMs = SILENCIO_DE_ABERTURA_MS,
                                               limiarDbfs = LIMIAR_DE_RUIDO_DE_FUNDO_DBFS,
@@ -303,8 +266,7 @@ export async function medirAmbienteDaSessao({ microfone,
                                  rotulo, limiarDbfs });
 }
 
-// Float32 mono para WAV PCM 16 bits. 16 bits reduz o arquivo à metade do
-// float32 e fica muito acima da resolução que a envoltória de amplitude usa.
+// Float32 mono para WAV PCM 16 bits.
 export function escreverWav(amostras, taxa) {
   const bytesPorAmostra = 2;
   const buffer = new ArrayBuffer(44 + amostras.length * bytesPorAmostra);
@@ -330,8 +292,8 @@ export function escreverWav(amostras, taxa) {
 
   let posicao = 44;
   for (let i = 0; i < amostras.length; i++) {
-    // Limita a [-1, 1] antes de converter: fora da faixa o inteiro daria a
-    // volta e viraria um estalo, que a envoltória leria como fala.
+    // Limita a [-1, 1] antes de converter. Fora da faixa, o inteiro daria a volta e
+    // viraria um estalo.
     const v = Math.max(-1, Math.min(1, amostras[i]));
     vista.setInt16(posicao, v < 0 ? v * 0x8000 : v * 0x7fff, true);
     posicao += bytesPorAmostra;
@@ -350,16 +312,13 @@ export function paraBase64(buffer) {
 }
 
 // ---------------------------------------------------------------------------
-// Envio para a conta institucional.
+// Envio.
 //
-// O áudio vai do navegador da família direto para a conta institucional do
-// estudo, sem passar por máquina pessoal. Voz é dado sensível (LGPD, art. 5º,
-// II) e o titular é adolescente (art. 14).
+// O áudio vai do navegador da família direto para a conta do estudo.
 //
 // O corpo vai como `text/plain`, embora o conteúdo seja JSON. Com
-// `Content-Type: application/json` o navegador faz uma requisição prévia
-// (OPTIONS) de CORS, e o Apps Script não responde a OPTIONS: o envio falharia
-// antes de chegar. `text/plain` é uma requisição simples, sem essa etapa.
+// `Content-Type: application/json` o navegador faz uma requisição prévia (OPTIONS) de
+// CORS, que o Apps Script não responde. `text/plain` é uma requisição simples.
 
 export function montarEnvio({ pessoa, rotulo, sessao, repeticao, conjunto, grupo,
                               condicoes, wavBase64, segredo,
@@ -368,10 +327,8 @@ export function montarEnvio({ pessoa, rotulo, sessao, repeticao, conjunto, grupo
                               modeloTocadoVezes,
                               caudaMs, caudaMedidaMs, saturacao, ambienteDaSessao,
                               tentativas, motivosDasRegravacoes }) {
-  // O código do participante é conferido também no navegador, para que um nome
-  // chegado por link malformado não saia do aparelho. Aceita `P###`
-  // (participante) ou `ENG###` (teste de engenharia), com três dígitos, o mesmo
-  // formato que o receptor exige.
+  // O código do participante é conferido também no navegador: `P###` ou `ENG###`, com
+  // três dígitos, o mesmo formato que o receptor exige.
   if (!/^(?:P\d{3}|ENG\d{3})$/.test(String(pessoa || ""))) {
     throw new Error(
       "O identificador do participante precisa estar pseudonimizado (P###). " +
@@ -382,54 +339,43 @@ export function montarEnvio({ pessoa, rotulo, sessao, repeticao, conjunto, grupo
   }
   return {
     pessoa, rotulo, sessao, conjunto,
-    // A repetição torna o nome do arquivo determinístico no receptor: um
-    // reenvio da mesma posição é reconhecido como o mesmo áudio e não conta
-    // duas vezes.
+    // A repetição entra no nome do arquivo no receptor, que assim reconhece um reenvio
+    // da mesma posição.
     repeticao,
     grupo: grupo || undefined,
     condicoes,
-    // Número de tomadas até esta. As tomadas descartadas não são salvas; este
-    // campo é o registro de que houve regravação. `1` significa que não houve;
-    // ausente significa página sem esse campo.
+    // Número de tomadas até esta. As descartadas não são salvas. `1` significa que não
+    // houve regravação.
     tentativas: tentativas === undefined ? undefined : Number(tentativas),
-    // Motivo técnico detectado pela página, um por regravação (tamanho =
-    // tentativas − 1). Ausente significa página sem esse campo.
+    // Motivo técnico de cada regravação (tamanho = tentativas − 1).
     motivos_das_regravacoes: motivosDasRegravacoes === undefined
       ? undefined : Array.from(motivosDasRegravacoes),
     segredo,
-    // `undefined` indica gravação feita sem pré-rolagem, portanto sem a
-    // garantia de silêncio inicial de duração conhecida.
+    // `undefined` indica gravação feita sem pré-rolagem.
     pre_rolagem_ms: preRolagemMs,
     pre_rolagem_medida_ms: preRolagemMedidaMs,
-    // Fluxo em dois toques (08/10/2026): o intervalo entre o fim da última
-    // frase-modelo tocada e o toque em Gravar, o intervalo até a gravação
-    // começar de fato (inclui a abertura do microfone) e quantas vezes a
-    // família tocou em Ouvir nesta tomada. `undefined` indica tomada sem
-    // modelo (bancada com o modelo desligado) ou página antiga, que mandava
-    // `folga_apos_modelo_ms` em vez destes.
+    // Intervalo entre o fim da última frase-modelo e o toque em Gravar, intervalo até a
+    // gravação começar (inclui a abertura do microfone) e quantas vezes a família tocou
+    // em Ouvir nesta tomada. `undefined` indica tomada sem modelo (bancada).
     intervalo_modelo_gravar_ms: intervaloModeloGravarMs,
     intervalo_modelo_gravacao_ms: intervaloModeloGravacaoMs,
     modelo_tocado_vezes: modeloTocadoVezes,
-    // Cauda depois de Parar, nominal e medida. `undefined` indica gravação
-    // parada no toque, sem cauda.
+    // Cauda depois de Parar, nominal e medida. `undefined` indica gravação sem cauda.
     cauda_ms: caudaMs,
     cauda_medida_ms: caudaMedidaMs,
-    // Pico e fração das amostras no teto. `undefined` indica página sem a
-    // medida ligada.
+    // Pico e fração das amostras no teto. `undefined` indica medida desligada.
     saturacao_pico: saturacao ? saturacao.pico : undefined,
     saturacao_fracao_no_teto: saturacao ? saturacao.fracao_no_teto : undefined,
-    // Ficha do ambiente da sessão (`montarFichaDoAmbiente`), repetida em cada
-    // gravação da sessão. `undefined` indica página sem a medida ligada.
+    // Ficha do ambiente da sessão (`montarFichaDoAmbiente`), repetida em cada gravação.
+    // `undefined` indica medida desligada.
     ambiente_da_sessao: ambienteDaSessao || undefined,
     wav_base64: wavBase64,
   };
 }
 
-// Prazo do envio. Sem ele, uma conexão travada deixaria a família diante de
-// "Enviando…" indefinidamente. 90 s cobrem Apps Script lento e internet ruim;
-// depois disso a página desiste e confere na agenda se a gravação chegou. O
-// prazo vale até a resposta ser lida inteira: a conexão pode travar depois de
-// chegarem os cabeçalhos, no meio do corpo.
+// Prazo do envio: 90 s, para Apps Script lento e internet ruim. Depois disso a página
+// desiste e confere na agenda se a gravação chegou. O prazo vale até a resposta ser lida
+// inteira, porque a conexão pode travar no meio do corpo.
 export const PRAZO_DO_ENVIO_MS = 90000;
 
 export async function enviarGravacao(url, envio, prazoMs = PRAZO_DO_ENVIO_MS) {
@@ -438,15 +384,14 @@ export async function enviarGravacao(url, envio, prazoMs = PRAZO_DO_ENVIO_MS) {
   try {
     const resposta = await fetch(url, {
       method: "POST",
-      // text/plain, ver a nota sobre CORS acima.
+      // text/plain: ver a nota sobre CORS acima
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify(envio),
       redirect: "follow",   // o Apps Script responde por redirecionamento para googleusercontent
       signal: controle.signal,
     });
     if (!resposta.ok) {
-      // O receptor explica a recusa no corpo da resposta; a página mostra esse
-      // motivo em vez de uma mensagem genérica de conexão.
+      // O receptor explica a recusa no corpo da resposta, e a página mostra esse motivo.
       let motivo = "";
       try {
         const corpo = await resposta.text();
@@ -466,15 +411,11 @@ export async function enviarGravacao(url, envio, prazoMs = PRAZO_DO_ENVIO_MS) {
   }
 }
 
-// Prazo da consulta à agenda. A página consulta a agenda ao abrir, depois de
-// cada envio confirmado e depois de um envio que falhou por conexão; sem prazo,
-// uma consulta travada deixaria a tela em "Enviando…" mesmo depois de o envio
-// desistir. A consulta é leve (uma listagem de nomes de arquivo), e 30 s cobrem
-// o início lento do Apps Script.
+// Prazo da consulta à agenda: 30 s. A página consulta ao abrir, depois de cada envio
+// confirmado e depois de um envio que falhou por conexão.
 export const PRAZO_DA_AGENDA_MS = 30000;
 
-// Devolve `{ ok, corpo }`; `corpo` é null quando a resposta não é JSON. O prazo
-// vale até o corpo ser lido.
+// Devolve `{ ok, corpo }`. `corpo` é null quando a resposta não é JSON.
 export async function consultarAgenda(url, prazoMs = PRAZO_DA_AGENDA_MS) {
   const controle = new AbortController();
   const relogio = setTimeout(() => controle.abort(), prazoMs);
@@ -495,26 +436,21 @@ export async function consultarAgenda(url, prazoMs = PRAZO_DA_AGENDA_MS) {
 }
 
 // ---------------------------------------------------------------------------
-// Voz-modelo servida pelo receptor (decisão do pesquisador de 16/11/2026).
+// Voz-modelo servida pelo receptor.
 //
-// A frase-modelo é a voz de uma fonoaudióloga que colaborou com o estudo. Publicada ao lado da
-// página, no GitHub Pages, ficaria ao alcance de qualquer pessoa com o endereço.
-// Por isso ela vem do receptor, no mesmo GET da agenda, só para um link válido
-// (`voz_modelo=1`), e a página confere cada arquivo antes de tocar:
-//   · o sha256 dos bytes recebidos tem de ser o que o receptor declarou (o
-//     arquivo chegou inteiro);
+// As gravações da frase-modelo não ficam ao lado da página. O receptor as entrega no
+// mesmo GET da agenda, só para um link válido (`voz_modelo=1`), e a página confere cada
+// arquivo antes de tocar:
+//   · o sha256 dos bytes recebidos tem de ser o que o receptor declarou;
 //   · para participante, tem de ser também o registrado na página
-//     (`SHA256_DA_VOZ_MODELO`, copiado de `voz_modelo/MANIFESTO.json`): a família
-//     ouve o estímulo registrado, e não outro arquivo que alguém pôs na pasta.
-// A bancada `ENG###` dispensa a segunda conferência: no servidor local ela ouve a
-// voz sintética provisória.
-// Falta de uma frase, base64 inválido ou sha256 diferente recusam a sessão com
-// o nome da frase; a página nunca grava sem o modelo tocar.
+//     (`SHA256_DA_VOZ_MODELO`), para a família ouvir o estímulo registrado.
+// Códigos `ENG###` dispensam a segunda conferência.
+// Frase ausente, base64 inválido ou sha256 diferente recusam a sessão, com o nome da
+// frase.
 
 export class FalhaDaVozModelo extends Error {}
 
-// Prazo da consulta à voz-modelo: doze arquivos de uns 70 kB em base64 numa
-// resposta só, mais o início lento do Apps Script.
+// Prazo da consulta à voz-modelo: doze arquivos de uns 70 kB em base64 numa resposta.
 export const PRAZO_DA_VOZ_MODELO_MS = 60000;
 
 export function base64ParaBytes(texto) {
@@ -571,47 +507,33 @@ export async function conferirVozModelo(corpo, { rotulos, esperados = null,
 }
 
 // ---------------------------------------------------------------------------
-// Frase-modelo gravada, tocada pela página.
+// Frase-modelo tocada pela página.
 //
-// A chave é `MODELO_PRE_GRAVADO`, em index.html, e está ligada. Ligada, a página
-// toca uma gravação da frase-modelo antes de cada tomada, em vez de o familiar
-// dizer a frase. A voz do adulto
-// durante a gravação entraria no Genérico, no treino do Personalizado e no
-// índice de variabilidade, e nada no processamento a detecta. Ligar esta opção
-// muda o procedimento de coleta.
+// Com a chave `MODELO_PRE_GRAVADO` (index.html) ligada, a página toca uma gravação da
+// frase-modelo antes de cada tomada, e o familiar não precisa dizer a frase. A voz de um
+// adulto durante a gravação entraria na transcrição, no treino e no índice de
+// variabilidade.
 //
-// Nenhuma voz é gravada ou sintetizada aqui: a página só toca um arquivo
-// fornecido num endereço configurado. Sem endereço, ou se o arquivo não tocar
-// até o fim, a página recusa gravar, como faz com um pictograma que não carrega.
+// A página só toca um arquivo recebido. Sem arquivo, ou se ele não tocar até o fim, a
+// página recusa gravar.
 //
-// A ordem de cada tomada, em dois toques da família (decisão do pesquisador
-// de 08/10/2026, 05h41 a 05h46), verificada pelos testes da página:
+// Ordem de cada tomada:
 //   Ouvir  1. se houver microfone aberto, ele é fechado;
-//          2. o modelo toca até o evento `ended` (`tocarModeloDaTomada`); o
-//             instante do fim fica guardado e a contagem de toques sobe;
-//             tocar de novo é permitido e contado;
+//          2. o modelo toca até o evento `ended` (`tocarModeloDaTomada`); o instante do
+//             fim fica guardado e a contagem de toques sobe;
 //   Gravar 3. só com o modelo tocado pelo menos uma vez nesta tomada;
-//          4. o microfone abre e a gravação começa (`iniciarTomada`); o
-//             intervalo entre o fim do modelo e o toque, e até a gravação
-//             começar de fato, vai no envio.
-// Com `echoCancellation: false`, qualquer som do alto-falante com a captura
-// ativa entraria no arquivo; por isso o modelo toca com o microfone fechado.
-//
-// Até 07/10/2026 um toque só fazia tudo, com uma folga automática
-// (`folga_apos_modelo_ms`, 500 ms no protocolo e 300 ms na bancada) entre o
-// fim do modelo e a abertura do microfone. Com o toque em Gravar separado, a
-// folga é a da família, medida; a constante e o campo saíram.
+//          4. o microfone abre e a gravação começa (`iniciarTomada`); os intervalos
+//             entre o fim do modelo, o toque e o começo da gravação vão no envio.
+// Com `echoCancellation: false`, o som do alto-falante entraria no arquivo. Por isso o
+// modelo toca com o microfone fechado.
 
 // Ritmo da sessão: o intervalo mínimo entre uma gravação confirmada e a próxima
-// frase-modelo. O valor vem de `coleta.ritmo` no config, exportado para o
-// `protocolo.json`; enquanto não for número, a trava de participante real
-// recusa a sessão. A bancada `ENG###` usa o valor de bancada abaixo, que não
-// é proposta de valor clínico.
+// frase-modelo. O valor vem de `coleta.ritmo` no `protocolo.json`. Códigos `ENG###`
+// usam o valor de bancada abaixo quando o protocolo não traz número.
 export const RITMO_DE_BANCADA = { intervalo_ate_proxima_frase_ms: 0 };
 
-// O ritmo que vale para esta pessoa: o do protocolo quando o valor é número;
-// senão o de bancada, só para `ENG###`; senão `null` (participante real sem
-// ritmo definido não chega a gravar, porque a trava recusa antes).
+// O ritmo que vale para esta pessoa: o do protocolo, quando é número; o de bancada,
+// só para `ENG###`; ou `null` (a trava recusa participante real sem ritmo definido).
 export function ritmoDaSessao(protocolo, bancada) {
   if (!ritmoSemValorFixado(protocolo).length) {
     const r = protocolo.coleta.ritmo;
@@ -620,23 +542,19 @@ export function ritmoDaSessao(protocolo, bancada) {
   }
   return bancada ? { ...RITMO_DE_BANCADA, origem: "bancada" } : null;
 }
-// Prazo para o modelo terminar. Se `ended` não chegar, a página recusa a
-// tomada com motivo, em vez de ficar parada ou gravar por cima.
+// Prazo para o modelo terminar. Se `ended` não chegar, a página recusa a tomada.
 export const PRAZO_DO_MODELO_MS = 20000;
 
 export class FalhaDoModelo extends Error {}
 
-// Endereço do modelo de uma frase: `<pasta>/<rotulo>.wav`, um arquivo por
-// frase, identificado pelo mesmo rótulo usado em `frases_alvo` e na agenda.
-// Sem pasta ou sem rótulo devolve "", e `tocarModelo("")` recusa com motivo.
-// Barras finais na pasta são removidas.
+// Endereço do modelo de uma frase: `<pasta>/<rotulo>.wav`. Sem pasta ou sem rótulo
+// devolve "", e `tocarModelo("")` recusa. Barras finais na pasta são removidas.
 export function enderecoDoModelo(pasta, rotulo) {
   if (!pasta || !rotulo) return "";
   return `${String(pasta).replace(/\/+$/, "")}/${encodeURIComponent(String(rotulo))}.wav`;
 }
 
-// Toca o modelo e resolve só quando ele termina. `criarAudio` é injetável
-// para os testes; no navegador é `new Audio(url)`.
+// Toca o modelo e resolve quando ele termina. `criarAudio` é injetável para os testes.
 export function tocarModelo(url, { criarAudio = (u) => new Audio(u),
                                    prazoMs = PRAZO_DO_MODELO_MS } = {}) {
   if (!url) {
@@ -651,10 +569,9 @@ export function tocarModelo(url, { criarAudio = (u) => new Audio(u),
       clearTimeout(relogio);
       rejeitar(new FalhaDoModelo("o arquivo do modelo não carregou"));
     });
-    // No iOS, `play()` só é aceito dentro do gesto do usuário; por isso esta
-    // função é chamada no toque em Ouvir, antes de qualquer `await`, ou recebe
-    // em `criarAudio` um elemento já destravado no toque (`destravarModelo`),
-    // quando a página espera o intervalo entre frases antes de tocar.
+    // No iOS, `play()` só é aceito dentro do gesto do usuário. Esta função é chamada no
+    // toque em Ouvir, antes de qualquer `await`, ou recebe em `criarAudio` um elemento já
+    // destravado no toque (`destravarModelo`).
     Promise.resolve(som.play()).catch((e) => {
       clearTimeout(relogio);
       rejeitar(new FalhaDoModelo("o navegador não tocou o modelo: " + (e && e.message)));
@@ -662,17 +579,13 @@ export function tocarModelo(url, { criarAudio = (u) => new Audio(u),
   });
 }
 
-// Destrava o elemento de áudio do modelo dentro do gesto do usuário. No Safari do
-// iOS, `play()` só é aceito se o elemento já tocou dentro de um toque; quando a
-// página espera o intervalo entre frases antes de tocar o modelo, o `play()` de
-// `tocarModelo` cai fora do gesto e pode ser recusado. Esta função é chamada de
-// forma síncrona no manipulador do clique, antes de qualquer `await`: cria o
-// elemento, chama `play()` e `pause()` em seguida (nada chega ao alto-falante) e
-// devolve um `criarAudio` que entrega a `tocarModelo` o mesmo elemento, já
-// destravado e rebobinado. A rejeição do `play()` interrompido por `pause()` é
-// esperada e descartada; se o destravamento não tiver valido, o `play()` real
-// falha em `tocarModelo`, que recusa a tomada com motivo.
-// Sem endereço devolve `undefined`, e `tocarModelo("")` recusa como antes.
+// Destrava o elemento de áudio do modelo dentro do gesto do usuário. No Safari do iOS,
+// `play()` só é aceito se o elemento já tocou dentro de um toque. Quando a página espera
+// o intervalo entre frases antes de tocar o modelo, o `play()` de `tocarModelo` cai fora
+// do gesto. Esta função é chamada de forma síncrona no clique: cria o elemento, chama
+// `play()` e `pause()` em seguida (nada chega ao alto-falante) e devolve um `criarAudio`
+// que entrega o mesmo elemento a `tocarModelo`. A rejeição do `play()` interrompido é
+// esperada. Sem endereço devolve `undefined`.
 export function destravarModelo(url, { criarAudio = (u) => new Audio(u) } = {}) {
   if (!url) return undefined;
   const som = criarAudio(url);
@@ -686,13 +599,10 @@ export function destravarModelo(url, { criarAudio = (u) => new Audio(u) } = {}) 
   };
 }
 
-// Contador de tentativas guardado no navegador. Em memória, ele volta a 1 quando
-// a página é recarregada, e a regravação feita antes do recarregamento deixa de
-// constar no envio. Guardado no `localStorage`, com chave por participante,
-// sessão, frase e repetição, sobrevive ao recarregamento no mesmo aparelho.
-// O valor é só a contagem e os códigos técnicos dos motivos; nenhum áudio.
-// Sem `localStorage` (modo privado, armazenamento bloqueado), o contador segue
-// em memória como antes, e o motivo vai para o console.
+// Contador de tentativas guardado no `localStorage`, com chave por participante, sessão,
+// frase e repetição, para sobreviver ao recarregamento da página. Guarda só a contagem e
+// os códigos técnicos dos motivos. Sem `localStorage` (modo privado, armazenamento
+// bloqueado), o contador fica em memória e o motivo vai para o console.
 export const PREFIXO_DO_CONTADOR = "afi_tentativas";
 
 export function chaveDoContador({ pessoa, sessao, rotulo, repeticao } = {}) {
@@ -701,8 +611,7 @@ export function chaveDoContador({ pessoa, sessao, rotulo, repeticao } = {}) {
   return [PREFIXO_DO_CONTADOR, ...partes.map((v) => encodeURIComponent(String(v)))].join("|");
 }
 
-// O armazenamento do navegador, conferido com uma escrita de prova. `null` quando
-// indisponível.
+// O armazenamento do navegador, testado com uma escrita. `null` quando indisponível.
 export function armazemDoNavegador(janela = globalThis) {
   try {
     const armazem = janela.localStorage;
@@ -717,23 +626,17 @@ export function armazemDoNavegador(janela = globalThis) {
   }
 }
 
-// Tomada em curso. Quando uma gravação começa, o registro da posição ganha o
-// campo `pendente`, com o código do motivo que valeria se esta tomada fosse
-// descartada (o da falha técnica que a página viu nela, ou
-// "sem_motivo_tecnico_registrado"). Enviar e ter a confirmação apaga o registro;
-// "Gravar de novo" o regrava sem `pendente`. Se a página for recarregada ou
-// fechada com a tomada ainda pendente, a leitura seguinte da mesma posição conta
-// essa tomada como regravação, com o código guardado. Sem isso, fechar e reabrir
-// a página descartaria uma tomada sem deixar contagem. O campo não traz nada além
-// do código técnico.
+// Tomada em curso. Quando uma gravação começa, o registro da posição ganha o campo
+// `pendente`, com o código do motivo que valerá se a tomada for descartada. A
+// confirmação do envio apaga o registro, e "Gravar de novo" o regrava sem `pendente`.
+// Se a página for fechada com a tomada pendente, a leitura seguinte da mesma posição
+// conta essa tomada como regravação.
 export const MOTIVO_SEM_FALHA_VISTA = "sem_motivo_tecnico_registrado";
 
-// Lê o contador da posição. Sem registro, devolve o estado inicial (1 tentativa,
-// nenhum motivo). Registro ilegível ou incoerente (tentativas não inteiras, ou
-// número de motivos diferente de tentativas − 1) também devolve o estado
-// inicial, com o motivo no console. Registro com tomada pendente volta com ela
-// já contada e com `tomadaAbandonada: true`, para quem chama regravar o registro
-// sem o `pendente` e a mesma tomada não ser contada duas vezes.
+// Lê o contador da posição. Sem registro, ou com registro ilegível ou incoerente,
+// devolve o estado inicial (1 tentativa, nenhum motivo). Registro com tomada pendente
+// volta com ela já contada e com `tomadaAbandonada: true`, para quem chama regravar o
+// registro sem o `pendente`.
 export function lerContador(armazem, chave) {
   const inicial = { tentativas: 1, motivos: [] };
   if (!armazem || !chave) return inicial;
@@ -763,8 +666,7 @@ export function lerContador(armazem, chave) {
   return inicial;
 }
 
-// `pendente` (opcional): o código do motivo da tomada em curso; ausente quando
-// não há tomada em curso na posição.
+// `pendente` (opcional): o código do motivo da tomada em curso.
 export function guardarContador(armazem, chave, { tentativas, motivos, pendente }) {
   if (!armazem || !chave) return false;
   const registro = { tentativas, motivos: Array.from(motivos || []) };
@@ -791,12 +693,11 @@ export function fecharMicrofone(microfone) {
   if (microfone.contexto && microfone.contexto.close) microfone.contexto.close();
 }
 
-// O toque em Ouvir. Fecha o microfone se estiver aberto (o modelo toca sem
-// captura ativa), toca o modelo até o fim e devolve o microfone (sempre null
-// depois) e o instante em que o modelo terminou, no relógio de `agora`. Se o
+// Toque em Ouvir. Fecha o microfone se estiver aberto, toca o modelo até o fim e
+// devolve o microfone (sempre null depois) e o instante em que o modelo terminou. Se o
 // modelo falhar, nada é aberto nem gravado, e a falha sobe (`FalhaDoModelo`).
-// `modeloAnterior` é o registro da tomada em curso ({ fim_em, vezes }), ou
-// null na primeira vez; o devolvido tem `vezes` somado.
+// `modeloAnterior` é o registro da tomada em curso ({ fim_em, vezes }), ou null na
+// primeira vez. O devolvido tem `vezes` somado.
 export async function tocarModeloDaTomada({ microfone, fechar, tocar,
                                            modeloAnterior = null,
                                            agora = () => Date.now() }) {
@@ -806,16 +707,13 @@ export async function tocarModeloDaTomada({ microfone, fechar, tocar,
   return { microfone, modelo: { fim_em: agora(), vezes } };
 }
 
-// O toque em Gravar. Com o modelo desligado (bancada), abre o microfone se
-// necessário e começa a gravar. Com o modelo ligado, exige que o modelo tenha
-// tocado nesta tomada (`modelo` de `tocarModeloDaTomada`): sem isso recusa com
-// `FalhaDoModelo`, e a página nunca grava sem o modelo ter tocado. O microfone
-// abre aqui (ele foi fechado antes de o modelo tocar) e a gravação começa.
+// Toque em Gravar. Com o modelo desligado (bancada), abre o microfone se necessário e
+// começa a gravar. Com o modelo ligado, exige que ele tenha tocado nesta tomada; sem
+// isso, lança `FalhaDoModelo`.
 //
-// Devolve também o intervalo: entre o fim do modelo e o toque em Gravar
-// (`toque_ms`, o tempo que a família deu ao adolescente), e entre o fim do
-// modelo e a gravação começar de fato (`gravacao_ms`, inclui a abertura do
-// microfone), além de quantas vezes o modelo tocou. Os três vão no envio.
+// Devolve também os intervalos: do fim do modelo ao toque em Gravar (`toque_ms`) e do
+// fim do modelo ao começo da gravação (`gravacao_ms`, inclui a abertura do microfone),
+// além de quantas vezes o modelo tocou. Os três vão no envio.
 export async function iniciarTomada({ modeloLigado, microfone, abrir,
                                       iniciarGravacao, modelo = null,
                                       agora = () => Date.now() }) {
@@ -834,8 +732,8 @@ export async function iniciarTomada({ modeloLigado, microfone, abrir,
   return { microfone, gravando: iniciarGravacao(microfone), intervalo };
 }
 
-// Depois de Parar: com o modelo ligado, o microfone fecha, para que o modelo
-// da próxima tomada toque sem captura ativa. Desligado, nada muda.
+// Depois de Parar: com o modelo ligado, o microfone fecha, para o modelo da próxima
+// tomada tocar sem captura ativa.
 export function encerrarTomada({ modeloLigado, microfone, fechar }) {
   if (!modeloLigado) return microfone;
   fechar(microfone);

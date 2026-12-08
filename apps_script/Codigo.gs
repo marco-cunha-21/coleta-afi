@@ -1,47 +1,35 @@
 /**
- * Receptor de gravações em Google Apps Script, numa conta controlada pela
- * pesquisadora responsável.
+ * Receptor de gravações em Google Apps Script. Roda na conta do projeto.
  *
- * Por que existe: o áudio de fala é dado pessoal sensível por duas vias (saúde e
- * biométrico, LGPD art. 5º II) e o titular é adolescente (art. 14). Enviar o áudio
- * até a máquina de um pesquisador poria o dado num equipamento pessoal, fora de
- * controle institucional.
+ * O áudio vai do navegador da família direto para o Drive dessa conta, sem passar por
+ * computador pessoal. Voz é dado pessoal sensível (LGPD, art. 5º, II) e o titular é
+ * adolescente (art. 14).
  *
- * O que este script garante:
- *   · o áudio vai do navegador da família direto para o Drive da conta;
- *   · a família nunca baixa arquivo, e nada é escrito no aparelho dela;
- *   · o arquivo nasce com nome pseudonimizado, nunca com nome de pessoa;
- *   · o nome é determinístico, então reenvio não duplica gravação;
- *   · cada participante tem o seu segredo, revogável sem mexer nos outros;
- *   · sem gravação confirmada no Drive, a resposta não é `confirmado`;
- *   · o código combina com o grupo, a sessão existe no protocolo e o `conjunto`
- *     é o que o protocolo dá a ela; o sidecar leva o sha256 do áudio e as datas
- *     (do recebimento) que a ingestão exige.
+ * Como o receptor guarda cada gravação:
+ *   · o arquivo recebe nome pseudonimizado (código do participante, sessão, frase e
+ *     repetição), sem data, e por isso um reenvio não cria segundo arquivo;
+ *   · cada participante tem uma chave própria, que pode ser revogada sozinha;
+ *   · a resposta só traz `confirmado` depois de o arquivo existir no Drive;
+ *   · o código do participante é conferido contra o grupo, e a sessão, o conjunto e a
+ *     repetição são conferidos contra o protocolo;
+ *   · ao lado de cada `.wav` fica um arquivo `.json` (o sidecar) com as condições da
+ *     sessão, o SHA-256 do áudio e a data do recebimento.
  *
- * O que ele não faz:
- *   · não anonimiza: voz é biometria, e pseudonimizar o nome do arquivo não
- *     torna a gravação anônima;
- *   · não decide retenção nem descarte, que cabem à pesquisadora responsável;
- *   · não registra o áudio em log, nem trecho dele;
- *   · não valida o áudio (Fase 1 do pipeline): o Apps Script não tem como. A
- *     validação acontece depois, na importação para o banco.
+ * Limites:
+ *   · o nome pseudonimizado não torna a gravação anônima, porque voz é dado biométrico;
+ *   · retenção e descarte são decididos pela pesquisadora responsável;
+ *   · o conteúdo do áudio não é validado aqui. Isso é feito na ingestão.
  *
- * Troca de conta: nada aqui depende de qual conta Google é. Trocar de conta é
- * criar o projeto na conta nova, colar este arquivo e refazer as propriedades.
- *
- * Nenhum id de pasta nem conta mora no código. Tudo entra em Configurações do
- * projeto → Propriedades do script:
- *   · PASTA_RAIZ_ID   = COLE_AQUI_O_ID_DA_PASTA   (só a parte depois de folders/)
- *   · SEGREDO_P001    = (valor do arquivo de segredos; um por participante)
- *   · PASTA_VOZ_MODELO_ID = id da pasta com os doze `<rotulo>.wav` da frase-modelo
- * Depois, rodar `testeDeEngenharia` no editor, antes de qualquer família.
- *
- * Instalação: ver `apps_script/INSTALACAO.md`.
+ * Nenhum identificador de pasta e nenhuma chave ficam no código. Tudo entra em
+ * Configurações do projeto → Propriedades do script:
+ *   · PASTA_RAIZ_ID        id da pasta que recebe as gravações
+ *   · SEGREDO_P001         chave do participante (uma propriedade por participante)
+ *   · PASTA_VOZ_MODELO_ID  id da pasta com os doze `<rotulo>.wav` da frase-modelo
+ * Depois de configurar, rodar `testeDeEngenharia` no editor.
  */
 
 // ── Contrato com a página ────────────────────────────────────────────────
-// Estes nomes são lidos pelo teste de contrato a partir deste arquivo e do
-// código da página. Mudar um lado sem o outro quebra o teste de propósito.
+// Os mesmos nomes de campo aparecem no código da página.
 var CAMPOS_OBRIGATORIOS = [
   'pessoa', 'rotulo', 'sessao', 'repeticao', 'conjunto', 'segredo', 'wav_base64'
 ];
@@ -49,21 +37,17 @@ var CAMPOS_DO_CANAL = ['dispositivo', 'ambiente'];
 var PREFIXO_DO_SEGREDO = 'SEGREDO_';
 var PROPRIEDADE_DA_PASTA = 'PASTA_RAIZ_ID';
 var TAMANHO_MINIMO_BYTES = 1000;
-// 20 MB é o mesmo teto do receptor Python. WAV não comprimido é grande por
-// escolha; um POST sem limite é porta aberta.
+// Teto de 20 MB por envio.
 var TAMANHO_MAXIMO_BYTES = 20 * 1024 * 1024;
 
-// Impressão deste código: os 12 primeiros dígitos do sha256 do arquivo sem a
-// linha abaixo. O diagnóstico a devolve, e quem instala compara com a do
-// repositório para saber se a versão implantada é a testada. O teste do
-// repositório a recalcula e falha se o código mudou sem ela.
-var VERSAO_DO_RECEPTOR = 'db8078307331';
+// Identificador deste código: os 12 primeiros dígitos do SHA-256 do arquivo sem a
+// linha abaixo. O diagnóstico o devolve, para comparar a versão implantada com a do
+// repositório.
+var VERSAO_DO_RECEPTOR = '6ae67ea98b6a';
 
-// O protocolo das sessões, que este receptor confere. É cópia de `config.yaml` →
-// `coleta.sessoes` (o Apps Script não lê o config); `tests/test_receptor_apps_script.py`
-// confere, valor a valor, que é igual ao que `src/agenda.py` lê, e mudar um lado sem
-// o outro quebra o teste. Gravar o `conjunto` como a página manda deixaria um defeito
-// da página gravar teste como treino, e o `splits.py` nunca recalcula.
+// Protocolo das sessões que o receptor confere. É cópia de `coleta.sessoes` do
+// `protocolo.json`. O receptor grava o `conjunto` do protocolo e recusa envio marcado
+// com outro, para um defeito da página não misturar treino e teste.
 var PROTOCOLO_DAS_SESSOES = {
   1: { conjunto: 'treino', repeticoes: 4 },
   2: { conjunto: 'treino', repeticoes: 4 },
@@ -72,25 +56,22 @@ var PROTOCOLO_DAS_SESSOES = {
   5: { conjunto: 'teste', repeticoes: 3 },
   6: { conjunto: 'teste', repeticoes: 3 }
 };
-// Os mesmos de `io_store.GRUPOS_DE_PARTICIPANTE_REAL`. ENG### só com
-// `engenharia`; P### só com grupo real.
+// Códigos `ENG###` só entram com o grupo `engenharia`. Códigos `P###`, só com um
+// grupo de participante.
 var GRUPOS_DE_PARTICIPANTE_REAL = ['afi', 'tipico'];
 var GRUPO_DE_ENGENHARIA = 'engenharia';
 
-// ── Voz-modelo (decisão do pesquisador de 16/11/2026) ────────────────────
-// A frase-modelo é a voz de uma fonoaudióloga da equipe. No GitHub Pages ela
-// ficaria pública, ao alcance de quem soubesse o endereço; servida daqui, só sai
-// para quem tem um link válido, e o arquivo fica numa pasta do Drive desta conta.
-// A página confere cada arquivo contra o sha256 de `voz_modelo/MANIFESTO.json`.
-// Os rótulos são cópia de `protocolo.json` → `frases_alvo`; o teste confere.
+// ── Voz-modelo ───────────────────────────────────────────────────────────
+// As gravações da frase-modelo ficam numa pasta do Drive desta conta e só são
+// entregues a um link válido. A página confere o SHA-256 de cada arquivo. Os rótulos
+// são os de `frases_alvo` no `protocolo.json`.
 var PROPRIEDADE_DA_VOZ_MODELO = 'PASTA_VOZ_MODELO_ID';
 var ROTULOS_DA_VOZ_MODELO = [
   'deixa_eu_fazer', 'espera_um_pouco', 'estou_com_dor', 'eu_consigo',
   'eu_nao_gosto', 'me_ajuda', 'nao_estou_bem', 'nao_quero', 'posso_ir_junto',
   'preciso_descansar', 'vamos_conversar', 'vem_aqui'
 ];
-// Teto por arquivo: a frase-modelo tem uns 70 kB; 2 MB recusa arquivo trocado
-// por engano (uma gravação longa, um vídeo) antes de ele sair da conta.
+// Teto por arquivo. A frase-modelo tem uns 70 kB.
 var TAMANHO_MAXIMO_DA_VOZ_MODELO = 2 * 1024 * 1024;
 
 function _propriedades() {
@@ -115,19 +96,10 @@ function _resposta(objeto) {
 }
 
 /**
- * O código do participante é o único identificador que entra no nome do arquivo.
- * Recusa qualquer coisa que não seja P### ou ENG###: se um nome de pessoa chegar
- * aqui por engano, ele não vira nome de arquivo no Drive.
- */
-/**
- * Três dígitos fixos, com zeros à esquerda preservados. Aceitar de um a quatro
- * dígitos faria `P1`, `P01`, `P001` e `P0001` virarem pastas diferentes no Drive
- * para o que a planilha clínica registra como a mesma pessoa.
- *
- * É o mesmo formato que o lado Python exige (`io_store.CODIGO_DE_PARTICIPANTE`):
- * com formatos diferentes nas duas portas de entrada de áudio, um link gerado com
- * `P01` seria recusado pelo servidor e aceito pelo receptor, e a família
- * descobriria isso no meio de uma sessão.
+ * O código do participante é o único identificador que entra no nome do arquivo. Só
+ * `P###` ou `ENG###` são aceitos, com três dígitos fixos: aceitar `P1`, `P01` e `P001`
+ * criaria pastas diferentes para a mesma pessoa. É o mesmo formato que o programa de
+ * análise exige.
  */
 function _validarPseudonimo(pessoa) {
   if (!/^(?:P\d{3}|ENG\d{3})$/.test(String(pessoa))) {
@@ -138,15 +110,11 @@ function _validarPseudonimo(pessoa) {
 }
 
 /**
- * Um segredo por participante. O segredo de ENG001 fica em `SEGREDO_ENG001`.
+ * Uma chave por participante. A de ENG001 fica em `SEGREDO_ENG001`. Revogar o link de
+ * uma família é apagar a propriedade dela, sem mexer nas outras.
  *
- * Por que não um segredo só para todos: com segredo único, revogar o link de
- * uma família obriga a trocar o link de todas. Com um por participante, revogar
- * é apagar uma propriedade.
- *
- * Comparação em tempo constante não é garantida aqui: o Apps Script não dá essa
- * garantia. O segredo é longo e aleatório, e é isso que sustenta a proteção, não
- * a forma da comparação.
+ * O Apps Script não garante comparação em tempo constante. A proteção vem de a chave
+ * ser longa e aleatória.
  */
 function _segredoConfere(pessoa, oferecido) {
   var esperado = _propriedades().getProperty(PREFIXO_DO_SEGREDO + String(pessoa));
@@ -162,9 +130,8 @@ function _segredoConfere(pessoa, oferecido) {
 }
 
 /**
- * O código tem de combinar com o grupo. Sem essa conferência, ENG com grupo `afi`
- * ou P### com grupo `xyz` seriam guardados, e a gravação de bancada entraria no
- * estudo como participante real (ou vice-versa).
+ * O código tem de combinar com o grupo, para uma gravação de bancada não entrar como
+ * participante, nem o contrário.
  */
 function _conferirGrupo(pessoa, grupo) {
   var g = String(grupo || '');
@@ -179,10 +146,8 @@ function _conferirGrupo(pessoa, grupo) {
 }
 
 /**
- * A sessão tem de existir no protocolo, o `conjunto` tem de ser o que o
- * protocolo dá a ela e a repetição tem de caber no número de repetições.
- * A mensagem do conjunto é a do receptor Python
- * (`receptor._conferir_conjunto_com_o_protocolo`).
+ * A sessão tem de existir no protocolo, o `conjunto` tem de ser o que o protocolo dá a
+ * ela e a repetição tem de caber no número de repetições.
  */
 function _conferirProtocolo(sessao, conjunto, repeticao) {
   var s = Number(sessao);
@@ -221,7 +186,7 @@ function _sha256Hex(bytes) {
   return h;
 }
 
-/** O início da sessão: o instante da primeira gravação dela que este receptor guardou. */
+/** Chave do início da sessão: o instante da primeira gravação dela guardada aqui. */
 function _chaveDoInicio(pessoa, sessao) {
   return 'INICIO_' + String(pessoa) + '_s' + String(sessao);
 }
@@ -238,10 +203,8 @@ function _pasta(raizId, pessoa, sessao) {
 }
 
 /**
- * Nome determinístico: é o que impede o reenvio de virar gravação a mais.
- * Sem data de propósito: com data, um reenvio depois da meia-noite criaria
- * arquivo novo e a gravação contaria duas vezes.
- * Tem de ser igual ao `nomeDeterministico` de `pagina_coleta/agenda.js`.
+ * Nome determinístico, igual ao `nomeDeterministico` de `agenda.js`. Sem data: com
+ * data, um reenvio depois da meia-noite criaria outro arquivo.
  */
 function _nomeBase(pessoa, sessao, rotulo, repeticao) {
   var r = String(repeticao);
@@ -250,12 +213,9 @@ function _nomeBase(pessoa, sessao, rotulo, repeticao) {
 }
 
 /**
- * O canal da sessão: o par (aparelho, cômodo) da primeira gravação da sessão.
- *
- * O canal delimita a sessão. Se o aparelho ou o cômodo declarado mudou dentro da
- * sessão, a sessão acabou.
- * Guardado em propriedade do script, não no Drive: é leitura por gravação, e
- * ler um arquivo do Drive a cada envio custaria segundos.
+ * O canal da sessão: o par (aparelho, cômodo) da primeira gravação da sessão. Cada
+ * sessão é feita toda no mesmo canal. Fica em propriedade do script, que é mais rápida
+ * de ler a cada envio do que um arquivo do Drive.
  */
 function _chaveDoCanal(pessoa, sessao) {
   return 'CANAL_' + String(pessoa) + '_s' + String(sessao);
@@ -273,11 +233,8 @@ function _canalDaGravacao(condicoes) {
 }
 
 /**
- * A mensagem é a mesma do receptor Python, palavra por palavra. Ela sobe inteira
- * até a tela da família, e a página reconhece o trecho "canal de gravação mudou"
- * para reabrir as perguntas da sessão. Reescrever aqui criaria duas versões da
- * mesma regra e quebraria a página em silêncio.
- * Travado por `tests/test_receptor_apps_script.py`.
+ * A mensagem chega inteira à tela da família, e a página reconhece o trecho "canal de
+ * gravação mudou" para reabrir as perguntas da sessão.
  */
 function _mensagemDeCanalMudou(sessao, mudancas) {
   return 'A gravação não foi guardada: o canal de gravação mudou dentro da ' +
@@ -288,12 +245,10 @@ function _mensagemDeCanalMudou(sessao, mudancas) {
 }
 
 /**
- * Confere o canal do envio com o da sessão. Devolve o canal a registrar quando
- * a sessão ainda não tem um, e null quando não há nada a registrar. O registro
- * fica para depois de o `.wav` existir (`_registrarCanal`): um canal guardado por
- * um envio que caiu antes do arquivo deixaria a sessão com canal e sem gravação,
- * e a agenda, que só repõe o canal de sessão com gravação recebida, reabriria as
- * perguntas vazias, recusando cada resposta escrita de outro jeito.
+ * Confere o canal do envio com o da sessão. Devolve o canal a registrar quando a sessão
+ * ainda não tem um, e null quando não há o que registrar. O registro é feito depois de
+ * o `.wav` existir (`_registrarCanal`), para não ficar canal registrado em sessão sem
+ * gravação.
  */
 function _conferirCanal(pessoa, sessao, condicoes) {
   var agora = _canalDaGravacao(condicoes);
@@ -315,29 +270,23 @@ function _conferirCanal(pessoa, sessao, condicoes) {
   return null;
 }
 
-// Chamado sob a mesma trava da conferência, logo depois de o `.wav` da posição
-// existir no Drive e antes do sidecar, tanto no envio normal quanto no reenvio
-// do mesmo áudio para um `.wav` que já existe. Assim uma execução que cai depois
-// do `.wav` deixa a sessão com o canal registrado (a conferência seguinte recusa
-// outro canal, e a agenda repõe as respostas na reabertura), e o sidecar que
-// faltar é refeito pelo reenvio do mesmo áudio. Sobra uma janela entre a
-// criação do `.wav` e esta chamada: uma queda ali deixa a sessão com gravação e
-// sem canal, e o canal que vale nesse caso não está definido aqui. Se, antes do
-// reenvio, outra posição da mesma sessão chega com outro canal, ela é aceita e
-// registra o canal dela; o reenvio da primeira passa a ser recusado por canal, e
-// o `.wav` da primeira fica sem sidecar, o que a ingestão recusa.
+// Chamado sob a mesma trava da conferência, depois de o `.wav` existir no Drive e antes
+// do sidecar, no envio normal e no reenvio do mesmo áudio. Se a execução cair depois do
+// `.wav`, a sessão fica com o canal registrado, e o sidecar que faltar é refeito pelo
+// reenvio. Resta uma janela entre a criação do `.wav` e esta chamada: uma queda ali
+// deixa a sessão com gravação e sem canal. Se outra posição da mesma sessão chegar
+// antes do reenvio, com outro canal, ela registra o canal dela, o reenvio da primeira é
+// recusado e o `.wav` da primeira fica sem sidecar, o que a ingestão recusa.
 function _registrarCanal(pessoa, sessao, canal) {
   if (canal) _propriedades().setProperty(_chaveDoCanal(pessoa, sessao), JSON.stringify(canal));
 }
 
 /**
- * Ficha do ambiente da sessão (ruído de fundo, configurações do microfone,
- * classe da entrada de áudio), como a página a monta em `captura.js`,
- * `montarFichaDoAmbiente`. Aqui só se copiam os campos conhecidos, com o tipo
- * esperado; o resto é descartado. Assim um campo a mais vindo de outra versão da
- * página, como o rótulo bruto do dispositivo (que pode ter o nome do dono), não
- * chega ao sidecar. Ausente continua ausente (null). Nunca recusa o envio: a
- * ficha é descrição, não condição para guardar a gravação.
+ * Ficha do ambiente da sessão (ruído de fundo, configurações do microfone, classe da
+ * entrada de áudio), montada pela página em `captura.js`. Só os campos conhecidos são
+ * copiados, com o tipo esperado. Um campo a mais, como o rótulo do dispositivo (que
+ * pode ter o nome do dono), não chega ao sidecar. A ficha é descritiva e nunca recusa
+ * o envio.
  */
 var CAMPOS_NUMERICOS_DO_AMBIENTE = ['silencio_ms', 'silencio_medido_ms', 'ruido_rms_dbfs',
   'ruido_pico_dbfs', 'limiar_de_ruido_dbfs', 'taxa_do_contexto'];
@@ -349,11 +298,9 @@ var CONFIGURACOES_NUMERICAS_DO_MICROFONE = ['sampleRate', 'channelCount', 'sampl
 var CLASSES_DA_ENTRADA = ['bluetooth', 'nao_bluetooth', 'rotulo_indisponivel'];
 var AVISOS_DO_AMBIENTE = ['ruido_alto', 'entrada_bluetooth'];
 
-// A falha da medida do ambiente chega como texto do navegador (a mensagem do
-// erro), que pode trazer rótulo de dispositivo ou caminho. Só a classe vai ao
-// sidecar: nome do erro padrão da captura de áudio ou trecho típico da mensagem
-// dos navegadores. A primeira classe que casa vence. A mesma tabela está em
-// `src/receptor.py` (`CLASSES_DA_FALHA`); o teste confere as duas.
+// A falha da medida do ambiente chega como texto do navegador, que pode trazer rótulo
+// de dispositivo ou caminho. Só a classe vai ao sidecar. A primeira classe que casa
+// vence.
 var CLASSES_DA_FALHA = [
   ['permissao_negada',
    'NotAllowedError|PermissionDenied|permission denied|permission dismissed' +
@@ -386,19 +333,16 @@ function _logicoOuNulo(v) {
   return typeof v === 'boolean' ? v : null;
 }
 
-// Medidas numéricas da tomada que a página envia. Os mesmos nomes e o mesmo
-// filtro de `MEDIDAS_NUMERICAS_DA_PAGINA` e `medidas_da_pagina` em
-// src/receptor.py: só número finito é guardado; ausente fica null; presente com
-// tipo errado também fica null, e o nome vai para `medidas_descartadas`, para
-// que o descarte não seja silencioso nem copie texto livre para o sidecar.
+// Medidas numéricas da tomada que a página envia. Só número finito é guardado. Valor
+// ausente fica null. Valor com tipo errado também fica null, e o nome do campo vai
+// para `medidas_descartadas`.
 var MEDIDAS_NUMERICAS_DA_PAGINA = [
   'pre_rolagem_ms', 'pre_rolagem_medida_ms',
-  // dois toques (08/10/2026): intervalo do fim do modelo ao toque em Gravar,
-  // intervalo até a gravação começar, e quantas vezes o modelo tocou
+  // intervalo do fim do modelo ao toque em Gravar, intervalo até a gravação começar e
+  // quantas vezes o modelo tocou
   'intervalo_modelo_gravar_ms', 'intervalo_modelo_gravacao_ms',
   'modelo_tocado_vezes',
-  // folga automática da página de um toque só (até 07/10/2026): aceita de
-  // página antiga, não enviada pela atual
+  // folga automática de uma versão anterior da página
   'folga_apos_modelo_ms', 'folga_apos_modelo_medida_ms',
   'cauda_ms', 'cauda_medida_ms',
   'saturacao_pico', 'saturacao_fracao_no_teto'
@@ -417,19 +361,15 @@ function _medidasDaPagina(envio) {
   return { valores: saida, descartadas: descartadas };
 }
 
-// Contagem e motivos das regravações, como vão no sidecar. Ausente continua
-// ausente (página antiga): não vira 1 nem lista vazia.
+// Contagem das tomadas, como vai no sidecar. Ausente continua ausente.
 function _tentativasDoEnvio(envio) {
   return (envio.tentativas === undefined || envio.tentativas === null)
     ? null : Number(envio.tentativas);
 }
 
-// Motivo técnico de cada regravação: a mesma lista fechada de
-// `MOTIVOS_DE_REGRAVACAO` em src/receptor.py. Código fora dela vira
-// `MOTIVO_FORA_DA_LISTA`: a regravação continua contada, e o texto que uma
-// página de outra versão ou alterada mandar no lugar do código não é copiado
-// para o sidecar nem para o registro da tomada não guardada. O receptor Python
-// recusa o marcador como recusa qualquer código desconhecido.
+// Motivo técnico de cada regravação, em lista fechada. Código fora da lista vira
+// `MOTIVO_FORA_DA_LISTA`: a regravação continua contada, e nenhum texto livre é
+// copiado para o sidecar.
 var MOTIVOS_DE_REGRAVACAO = [
   'recusa_do_servidor', 'falha_de_conexao', 'sem_motivo_tecnico_registrado'
 ];
@@ -465,12 +405,12 @@ function _ambienteDaSessao(a) {
       _numeroOuNulo(lido[CONFIGURACOES_NUMERICAS_DO_MICROFONE[i]]);
   }
   saida.configuracoes_do_microfone = config;
-  // classe fora da lista vira "desconhecida": texto livre nunca é copiado
+  // classe fora da lista vira "desconhecida"
   saida.entrada_de_audio = CLASSES_DA_ENTRADA.indexOf(a.entrada_de_audio) >= 0
     ? a.entrada_de_audio : 'desconhecida';
   saida.avisos = Array.isArray(a.avisos)
     ? a.avisos.filter(function (c) { return AVISOS_DO_AMBIENTE.indexOf(c) >= 0; }) : [];
-  // o motivo da falha sai como classe de lista fechada, nunca como o texto
+  // o motivo da falha sai como classe, sem o texto original
   saida.falha = _classeDaFalha(a.falha);
   return saida;
 }
@@ -496,8 +436,7 @@ function doPost(e) {
 
     _validarPseudonimo(envio.pessoa);
 
-    // o segredo é conferido depois do pseudônimo, para que um código malformado
-    // não vire consulta a propriedade, e antes de qualquer escrita.
+    // a chave é conferida depois do código do participante e antes de qualquer escrita
     if (!_segredoConfere(envio.pessoa, envio.segredo)) {
       return _resposta({
         confirmado: false,
@@ -521,8 +460,8 @@ function doPost(e) {
       });
     }
 
-    // Sem trava, dois envios simultâneos da mesma família poderiam os dois ver
-    // "canal ainda não registrado" e gravar canais diferentes como o primeiro.
+    // Trava, para dois envios simultâneos da mesma sessão não registrarem canais
+    // diferentes.
     trava = LockService.getScriptLock();
     if (!trava.tryLock(20000)) {
       return _resposta({
@@ -537,14 +476,11 @@ function doPost(e) {
     var base = _nomeBase(envio.pessoa, envio.sessao, envio.rotulo, envio.repeticao);
     var nome = base + '.wav';
 
-    // Reenvio não duplica: se o nome já existe, a posição já tem gravação.
-    // Não sobrescreve: o original é imutável. Responde confirmado, porque a
-    // posição está guardada e a página avança só com a confirmação; sem ela, a
-    // página pediria o reenvio da mesma posição indefinidamente.
-    // O sha256 separa os dois casos. Mesmo áudio: reenvio depois de a resposta
-    // se perder na rede. Áudio diferente: outra tomada para a mesma posição, que
-    // NÃO é guardada; a resposta diz isso, com o motivo, em vez de parecer um
-    // envio aceito.
+    // Reenvio: se o nome já existe, a posição já tem gravação e o arquivo guardado não
+    // é sobrescrito. A resposta é `confirmado`, porque a página só avança com a
+    // confirmação. O SHA-256 separa dois casos. Mesmo áudio: reenvio depois de a
+    // resposta se perder na rede. Áudio diferente: outra tomada para a mesma posição,
+    // que não é guardada, e a resposta informa isso.
     var existentes = pasta.getFilesByName(nome);
     if (existentes.hasNext()) {
       var jaEstava = existentes.next();
@@ -553,17 +489,10 @@ function doPost(e) {
         confirmado: true, id: jaEstava.getId(), nome: nome, ja_existia: true,
         mesmo_audio: mesmoAudio, audio_novo_guardado: false
       };
-      // Mesmo áudio sem sidecar: a execução anterior caiu entre a criação do
-      // `.wav` e a do sidecar. Sem ele a ingestão recusa a gravação, e a página,
-      // que recebe a confirmação, apaga o contador da posição; a gravação e a
-      // contagem sumiriam juntas. O sidecar é refeito com este envio, que é o
-      // mesmo áudio, e com a data de criação do `.wav`, que é a do recebimento.
-      // Se a sessão ainda não tem canal (o envio que criou o arquivo caiu antes
-      // de registrá-lo), o reenvio do mesmo áudio o registra, antes de refazer
-      // o sidecar: uma nova queda no sidecar deixa então a sessão com o canal
-      // registrado, como no envio normal. Um áudio diferente foi descartado: o
-      // canal digitado com ele não descreve a gravação guardada e não é
-      // registrado.
+      // Mesmo áudio sem sidecar: a execução anterior caiu entre o `.wav` e o sidecar.
+      // O sidecar é refeito com este envio e com a data de criação do `.wav`. Se a
+      // sessão ainda não tem canal, o reenvio do mesmo áudio o registra antes. O canal
+      // informado com um áudio diferente não é registrado.
       if (mesmoAudio) _registrarCanal(envio.pessoa, envio.sessao, canalNovo);
       if (mesmoAudio && !pasta.getFilesByName(base + '.json').hasNext()) {
         _criarSidecar(pasta, base, envio, bytes, jaEstava.getDateCreated().toISOString(), true);
@@ -574,7 +503,7 @@ function doPost(e) {
           'diferente deste. O áudio novo NÃO foi guardado; continua valendo a ' +
           'gravação anterior. Não é nada que a família tenha feito: avise quem ' +
           'enviou o link.';
-        // a regravação e o motivo dela não se perdem com o áudio descartado
+        // fica o registro da regravação e do motivo, sem o áudio
         resposta.registro_da_tomada_nao_guardada = _registrarTomadaNaoGuardada(
           pasta, base, envio, bytes, new Date().toISOString());
       }
@@ -586,7 +515,7 @@ function doPost(e) {
 
     _criarSidecar(pasta, base, envio, bytes, new Date().toISOString(), false);
 
-    // só agora é `confirmado`: o arquivo existe no Drive e tem id.
+    // `confirmado` só depois de o arquivo existir no Drive
     return _resposta({
       confirmado: true, id: arquivo.getId(), nome: nome, ja_existia: false,
       audio_novo_guardado: true
@@ -598,13 +527,12 @@ function doPost(e) {
   }
 }
 
-// Grava o sidecar da gravação `base`. `recebidoEm` é o recebimento do `.wav`:
-// agora, no envio normal; a data de criação do `.wav`, quando o sidecar é
+// Grava o sidecar da gravação `base`. `recebidoEm` é o recebimento do `.wav`: o
+// instante atual, no envio normal, ou a data de criação do `.wav`, quando o sidecar é
 // refeito num reenvio.
 function _criarSidecar(pasta, base, envio, bytes, recebidoEm, refeito) {
-  // As datas que a ingestão exige. São do recebimento, não da gravação no
-  // aparelho: um envio preso na fila chega depois. O início da sessão é o
-  // recebimento da primeira gravação dela guardada aqui.
+  // As datas são do recebimento, e um envio preso na fila chega depois da gravação.
+  // O início da sessão é o recebimento da primeira gravação dela.
   var chaveDoInicio = _chaveDoInicio(envio.pessoa, envio.sessao);
   var inicio = _propriedades().getProperty(chaveDoInicio);
   if (!inicio) {
@@ -613,7 +541,7 @@ function _criarSidecar(pasta, base, envio, bytes, recebidoEm, refeito) {
   }
 
   var medidas = _medidasDaPagina(envio);
-  // sidecar com as condições; o áudio nunca entra no log nem no JSON de saída
+  // sidecar com as condições, sem o áudio
   var sidecar = {
     pessoa: envio.pessoa,
     rotulo: envio.rotulo,
@@ -622,19 +550,12 @@ function _criarSidecar(pasta, base, envio, bytes, recebidoEm, refeito) {
     conjunto: envio.conjunto,
     grupo: String(envio.grupo),
     condicoes: envio.condicoes || null,
-    // Quantas tomadas até esta. Ausente não vira 1: ausente quer dizer
-    // "página antiga, não se sabe", e isso é diferente de "não regravou".
+    // Quantas tomadas até esta. Ausente continua ausente.
     tentativas: _tentativasDoEnvio(envio),
-    // O motivo técnico de cada regravação: um código por regravação, os mesmos
-    // de `MOTIVOS_DE_REGRAVACAO` em src/receptor.py. Ausente continua ausente
-    // (página antiga). Código fora da lista vira marcador (`_motivosDoEnvio`);
-    // a conferência de tamanho é do receptor Python.
+    // Motivo técnico de cada regravação, um código por regravação (`_motivosDoEnvio`).
     motivos_das_regravacoes: _motivosDoEnvio(envio),
-    // Pré-rolagem, intervalos dos dois toques (ou a folga da página antiga),
-    // cauda depois de Parar e saturação: nominais e medidas, filtradas por
-    // tipo (`_medidasDaPagina`).
-    // Ausente continua ausente (chave desligada, tomada sem modelo ou página
-    // antiga).
+    // Pré-rolagem, intervalos, cauda e saturação, nominais e medidos, filtrados por
+    // tipo (`_medidasDaPagina`). Ausente continua ausente.
     pre_rolagem_ms: medidas.valores.pre_rolagem_ms,
     pre_rolagem_medida_ms: medidas.valores.pre_rolagem_medida_ms,
     intervalo_modelo_gravar_ms: medidas.valores.intervalo_modelo_gravar_ms,
@@ -650,29 +571,24 @@ function _criarSidecar(pasta, base, envio, bytes, recebidoEm, refeito) {
     // ficha do ambiente da sessão, só com os campos conhecidos
     ambiente_da_sessao: _ambienteDaSessao(envio.ambiente_da_sessao),
     recebido_em: recebidoEm,
-    // os nomes que `io_store` e `scripts/ingerir_do_drive.py` leem
+    // os nomes que a ingestão lê
     gravado_em: recebidoEm,
     sessao_inicio: inicio,
     datas_sao_do_recebimento: true,
     sha256_audio: _sha256Hex(bytes),
     bytes: bytes.length
   };
-  // Sidecar refeito num reenvio do mesmo áudio: as condições e a contagem são
-  // as deste envio, não as da execução que caiu.
+  // Sidecar refeito num reenvio: as condições e a contagem são as deste envio.
   if (refeito) sidecar.sidecar_refeito_no_reenvio = true;
   pasta.createFile(Utilities.newBlob(
     JSON.stringify(sidecar, null, 1), 'application/json', base + '.json'));
 }
 
-// Uma tomada diferente chegou para uma posição que já tem gravação, e o áudio
-// dela não é guardado. O que a página mandou sobre a regravação (quantas
-// tomadas e o motivo técnico de cada uma) só existe neste envio: a página apaga
-// o contador da posição quando recebe a confirmação. Por isso fica um registro
-// ao lado da gravação guardada, sem áudio e sem as condições em texto livre.
-// O original continua imutável. Um arquivo por tomada não guardada; o reenvio
-// da mesma tomada (mesmo sha256) não cria registro novo. O nome não termina em
-// `.wav` nem é o sidecar `<base>.json`, então a retomada (`doGet`) e a ingestão
-// do Drive não o confundem com gravação.
+// Uma tomada diferente chegou para uma posição que já tem gravação, e o áudio dela não
+// é guardado. Fica um registro ao lado da gravação guardada, com a contagem de tomadas
+// e os motivos técnicos, sem áudio e sem as condições em texto livre. Um arquivo por
+// tomada não guardada. O reenvio da mesma tomada (mesmo SHA-256) não cria registro
+// novo. O nome do registro não se confunde com o de gravação nem com o do sidecar.
 function _registrarTomadaNaoGuardada(pasta, base, envio, bytes, agora) {
   var sha = _sha256Hex(bytes);
   var k = 1;
@@ -706,14 +622,10 @@ function _registrarTomadaNaoGuardada(pasta, base, envio, bytes, agora) {
 }
 
 /**
- * Retomada: o que já chegou daquele participante.
+ * Retomada: informa o que já chegou daquele participante, para a página saber onde
+ * continuar. A resposta não traz id de pasta, nome de pasta, caminho nem chave.
  *
- * Nunca devolve id de pasta, nome de pasta, caminho no Drive, o segredo, nem o
- * segredo de ninguém. A página só precisa saber quais posições já existem para
- * saber onde continuar.
- *
- * Sem parâmetros, devolve só o diagnóstico de instalação, que também não revela
- * segredo nem pasta.
+ * Sem parâmetros, devolve só o diagnóstico de instalação.
  */
 function doGet(e) {
   try {
@@ -747,16 +659,11 @@ function doGet(e) {
 }
 
 /**
- * A pasta existe e esta conta a alcança?
+ * Confere se a pasta existe e se esta conta a alcança. Um id colado errado só
+ * apareceria no primeiro envio de uma família.
  *
- * Não basta a propriedade existir: um id colado errado (o endereço inteiro, um
- * pedaço dele, a pasta de outra conta) passaria na conferência da instalação e
- * só apareceria no primeiro envio de uma família.
- *
- * Não devolve o id nem o nome da pasta: o diagnóstico é público, qualquer um
- * com a URL o lê.
- * "Acessível" quer dizer que esta conta abre a pasta. Não diz quem mais tem
- * acesso a ela: isso é o compartilhamento do Drive, que o script não confere.
+ * O diagnóstico é público e não devolve o id nem o nome da pasta. "Acessível" quer
+ * dizer que esta conta abre a pasta. O compartilhamento da pasta não é conferido.
  */
 function _diagnosticoDaPasta() {
   var id = _propriedades().getProperty(PROPRIEDADE_DA_PASTA);
@@ -781,12 +688,9 @@ function _diagnosticoDaPasta() {
 }
 
 /**
- * Os doze arquivos da frase-modelo, em base64, com o sha256 de cada um.
- *
- * Só chega aqui quem passou pela conferência do segredo. Falta de arquivo, nome
- * repetido ou arquivo grande demais lança erro com a frase que falta: a página
- * nunca grava sem o modelo tocar, e um modelo trocado em silêncio mudaria o
- * estímulo de uma família sem ninguém saber.
+ * Os doze arquivos da frase-modelo, em base64, com o SHA-256 de cada um. Só é chamada
+ * depois da conferência da chave. Arquivo ausente, nome repetido ou arquivo grande
+ * demais lançam erro com o nome da frase.
  */
 function _vozModelo() {
   var pasta = DriveApp.getFolderById(_propriedade(PROPRIEDADE_DA_VOZ_MODELO));
@@ -815,8 +719,8 @@ function _vozModelo() {
 }
 
 /**
- * Quantas das doze frases-modelo a conta encontra, sem revelar id nem nome de
- * pasta (o diagnóstico é público). `null` quando a propriedade falta.
+ * Quantas das doze frases-modelo a conta encontra, sem revelar id nem nome de pasta.
+ * `null` quando a propriedade falta.
  */
 function _diagnosticoDaVozModelo() {
   var id = _propriedades().getProperty(PROPRIEDADE_DA_VOZ_MODELO);
@@ -851,19 +755,11 @@ function _contarSegredos() {
 }
 
 /**
- * As posições já recebidas, lidas dos nomes dos arquivos, e a data de cada uma.
+ * As posições já recebidas, lidas dos nomes dos arquivos, com a data de cada uma. A
+ * página usa a data para a regra de uma sessão por dia.
  *
- * A regra de uma sessão por dia precisa saber quando as gravações anteriores
- * foram feitas. O servidor Python sabe, porque lê o sidecar; sem a data aqui, a
- * regra não existiria no caminho do Apps Script, e não existiria em silêncio,
- * porque a página não teria como saber que lhe falta o dado. A separação por dias
- * é o motivo de existirem seis sessões: é ela que impede o sistema de aprender
- * "a voz daquele dia".
- *
- * `getDateCreated()` é a data do arquivo no Drive, não a da gravação. Elas
- * diferem quando o envio fica preso na fila e sobe depois, inclusive no dia
- * seguinte. A data é do recebimento, e quem aplicar a política precisa saber
- * disso para não recusar uma sessão legítima por causa de um envio atrasado.
+ * `getDateCreated()` é a data do arquivo no Drive, ou seja, a do recebimento. Ela
+ * difere da data da gravação quando o envio fica preso na fila.
  */
 function _recebidas(pessoa) {
   var raiz = DriveApp.getFolderById(_propriedade(PROPRIEDADE_DA_PASTA));
@@ -885,7 +781,7 @@ function _recebidas(pessoa) {
         sessao: Number(m[2]),
         rotulo: m[3],
         repeticao: Number(m[4]),
-        // ISO 8601 em UTC, para não depender do fuso da conta Google.
+        // ISO 8601 em UTC
         recebida_em: arquivo.getDateCreated().toISOString(),
       });
     }
@@ -894,16 +790,9 @@ function _recebidas(pessoa) {
 }
 
 /**
- * O canal de cada sessão já começada.
- *
- * A página calcula a agenda sozinha e, ao reabrir no meio de uma sessão,
- * preenche as respostas do canal para a família só conferir (se ela digitasse
- * diferente, o envio seguinte seria recusado por "canal de gravação mudou").
- * Vem das propriedades `CANAL_<pessoa>_s<N>` que o `doPost` já grava.
- *
- * Só aparelho e cômodo (os campos do canal, `CAMPOS_DO_CANAL`). Nunca "algo
- * diferente hoje", que pode conter dado de saúde, e nunca a posição do celular,
- * que este receptor não guarda: a família a preenche de novo.
+ * O canal de cada sessão já começada, lido das propriedades `CANAL_<pessoa>_s<N>`. A
+ * página usa esses valores para preencher aparelho e cômodo quando reabre no meio de
+ * uma sessão. "Algo diferente hoje" e a posição do celular não são devolvidos.
  */
 function _canais(pessoa) {
   var prefixo = 'CANAL_' + String(pessoa) + '_s';
@@ -922,8 +811,8 @@ function _canais(pessoa) {
 }
 
 /**
- * Revoga o link de uma família. Roda no editor do Apps Script, à mão.
- * Não apaga gravação nenhuma: só impede envios novos daquele link.
+ * Revoga o link de uma família. Roda no editor do Apps Script. Não apaga gravação:
+ * só impede envios novos daquele link.
  */
 function revogarParticipante(pessoa) {
   _propriedades().deleteProperty(PREFIXO_DO_SEGREDO + String(pessoa));
@@ -931,26 +820,20 @@ function revogarParticipante(pessoa) {
 }
 
 /**
- * Teste de instalação, com uma gravação de engenharia.
+ * Teste de instalação, com uma gravação de engenharia. Roda no editor, e o resultado
+ * aparece no Registro de execução.
  *
- * Roda no editor (escolher `testeDeEngenharia` e clicar em Executar), antes de
- * qualquer família. O resultado aparece no Registro de execução.
- *
- * O que ele faz, e só isso:
+ * Passos:
  *   · confere a pasta (o mesmo diagnóstico do endereço /exec);
- *   · cria um segredo temporário para o código ENG900;
- *   · manda pelo mesmo doPost da família meio segundo de um tom SINTÉTICO
- *     (nenhuma voz, nenhum dado de pessoa);
- *   · manda de novo, e confere que o reenvio não criou segunda gravação;
- *   · pede a retomada (doGet) e confere que a gravação aparece;
- *   · apaga o segredo temporário, aconteça o que acontecer (sem canal declarado,
- *     o teste não cria a regra de canal de ENG900).
+ *   · cria uma chave temporária para o código ENG900;
+ *   · envia pelo `doPost` meio segundo de um tom sintético, sem voz;
+ *   · envia de novo e confere que o reenvio não criou segunda gravação;
+ *   · pede a retomada (`doGet`) e confere que a gravação aparece;
+ *   · apaga a chave temporária.
  *
- * O que ele não testa: a página no celular, o endereço /exec publicado
- * ("Qualquer pessoa"), a rede, as cotas, nem quem mais tem acesso à pasta.
- * Deixa no Drive a pasta ENG900 com dois arquivos, de propósito: é a prova
- * visível de que a gravação chegou. Pode ser apagada depois.
- * Se ENG900 já tiver segredo, o teste para sem tocar em nada.
+ * O teste não cobre a página no celular, o endereço /exec publicado, a rede nem as
+ * cotas. Ele deixa no Drive a pasta ENG900 com dois arquivos, que pode ser apagada
+ * depois. Se ENG900 já tiver chave, o teste para sem alterar nada.
  */
 var PESSOA_DO_TESTE = 'ENG900';
 
@@ -1004,7 +887,7 @@ function _testeDeEngenharia() {
 }
 
 /**
- * Meio segundo de tom de 440 Hz, 16 kHz, 16 bits, mono, SINTÉTICO.
+ * Meio segundo de tom sintético de 440 Hz, 16 kHz, 16 bits, mono.
  * Bytes com sinal (-128..127), como o Apps Script espera.
  */
 function _wavSintetico() {

@@ -1,27 +1,16 @@
 /**
- * A agenda de gravação calculada na própria página, espelho de `src/agenda.py`.
+ * Agenda de gravação, calculada na própria página.
  *
- * Com o receptor no Apps Script não há servidor Python: o Apps Script recebe
- * áudio e não roda o protocolo. A ordem é calculada aqui, a partir do protocolo e
- * do código do participante, e o resultado tem de ser exatamente o mesmo que o
- * Python produz.
+ * O receptor só guarda áudio e não roda o protocolo. A ordem das gravações é calculada
+ * aqui, a partir do protocolo e do código do participante, e tem de ser igual, posição
+ * por posição, à do programa em Python do estudo (`src/agenda.py`, no repositório
+ * afi-talk).
  *
- * Não é uma agenda equivalente: é a mesma, posição por posição. Se divergir, o
- * participante grava um protocolo que não é o dele, e a divergência é silenciosa:
- * ninguém percebe olhando a tela.
- * Travado por `tests/test_agenda_na_pagina.py`, que compara as duas
- * implementações para ENG001 a ENG020 em todas as sessões.
+ * Fora deste módulo: o que já foi gravado vem do `doGet` do receptor, e as condições de
+ * canal são conferidas pelo receptor. Este módulo não guarda nada.
  *
- * O que este módulo não faz, de propósito:
- *   · não decide o que já foi gravado: isso vem do `doGet` do receptor;
- *   · não valida condições de canal: isso é do receptor, que é quem vê o banco;
- *   · não guarda nada.
- *
- * Precedência clínica, não técnica: quando `coleta.blocos_de_consistencia[pessoa]`
- * está registrado, ele prevalece (a fonoaudióloga escolhe os blocos sem ver os
- * votos do formulário de escolha das frases, apurados por
- * `scripts/apurar_formulario_das_frases.py`). O sorteio abaixo é reserva, para quando a escolha ainda não existe: o
- * ensaio de engenharia e o teste.
+ * Quando `coleta.blocos_de_consistencia[pessoa]` está registrado no protocolo, ele
+ * prevalece sobre o sorteio. O sorteio serve para quando essa escolha ainda não existe.
  */
 
 import { RandomPython } from "./rng_python.js";
@@ -29,9 +18,8 @@ import { RandomPython } from "./rng_python.js";
 export class ProtocoloInvalido extends Error {}
 
 /**
- * A `coleta.semente_do_sorteio` registrada, ou recusa. Igual a
- * `agenda.semente_do_sorteio` do Python: sem a chave, ou com ela vazia, não há
- * sorteio (antes de 06/10/2026 caía num "afi" que não está no pré-registro).
+ * A `coleta.semente_do_sorteio` registrada. Sem a chave, ou com ela vazia, lança
+ * `ProtocoloInvalido` e não há sorteio. Igual a `agenda.semente_do_sorteio` do Python.
  */
 export function sementeDoSorteio(config) {
   const valor = (config.coleta || {}).semente_do_sorteio;
@@ -46,10 +34,9 @@ export function sementeDoSorteio(config) {
 /**
  * Ordenação por ponto de código, como o `sorted` do Python.
  *
- * O `sort()` padrão do JavaScript compara por unidade de código UTF-16, e as
- * duas ordens divergem para caracteres fora do plano básico. Rótulos de frase
- * hoje são ASCII, então na prática coincidem, mas depender disso seria depender
- * de um acidente dos dados. Aqui a garantia é explícita.
+ * O `sort()` padrão do JavaScript compara por unidade de código UTF-16, e as duas ordens
+ * divergem para caracteres fora do plano básico. Os rótulos atuais são ASCII, mas a
+ * ordem não deve depender disso.
  */
 function ordenarComoPython(lista) {
   return [...lista].sort((a, b) => {
@@ -81,8 +68,8 @@ function sessoesDoProtocolo(config) {
   return sessoes;
 }
 
-/** As frases-alvo em ordem canônica (alfabética do rótulo). É a ordem de
- *  descrição do protocolo, não a de gravação: esta sai de `ordemDasFrasesNaSessao`. */
+/** As frases-alvo em ordem alfabética do rótulo. A ordem de gravação sai de
+ *  `ordemDasFrasesNaSessao`. */
 export function frasesDoProtocolo(config) {
   return ordenarComoPython(Object.keys(config.frases_alvo || {}));
 }
@@ -97,11 +84,10 @@ export function sementeDaOrdem(config, pessoa, sessao) {
 }
 
 /**
- * A ordem das frases de uma sessão (decisão J4, 02/10): sorteada por
- * participante e por sessão, com a semente registrada, a partir da ordem
- * canônica. Mesmo sorteio do `agenda.ordem_das_frases_na_sessao` do Python.
- * Só muda a ordem entre frases; as repetições de cada frase ficam juntas.
- * Sem pessoa, devolve a ordem canônica.
+ * A ordem das frases de uma sessão: sorteada por participante e por sessão, com a
+ * semente registrada, a partir da ordem alfabética. Mesmo sorteio de
+ * `agenda.ordem_das_frases_na_sessao` do Python. As repetições de cada frase ficam
+ * juntas. Sem pessoa, devolve a ordem alfabética.
  */
 export function ordemDasFrasesNaSessao(config, pessoa, sessao, frases) {
   const ordem = ordenarComoPython(frases);
@@ -122,7 +108,7 @@ export function subconjuntoDeConsistencia(config) {
       JSON.stringify(ordenarComoPython(fora)) + ".");
   }
   const noSubconjunto = new Set(declarado);
-  // a ordem é a das frases-alvo, não a da declaração, igual ao Python
+  // segue a ordem das frases-alvo, como no Python
   return frasesDoProtocolo(config).filter((r) => noSubconjunto.has(r));
 }
 
@@ -141,7 +127,7 @@ export function blocosDeConsistencia(config, pessoa) {
     return todas;
   }
 
-  // a escolha clínica tem precedência sobre o sorteio
+  // os blocos registrados no protocolo prevalecem sobre o sorteio
   const registrada = (coleta.blocos_de_consistencia || {})[pessoa];
   if (registrada) {
     const divisao = {};
@@ -181,12 +167,12 @@ export function blocosDeConsistencia(config, pessoa) {
 }
 
 /**
- * Toda posição esperada, na ordem em que a família vai gravar.
+ * Todas as posições esperadas, na ordem em que a família vai gravar.
  * Posição = {sessao, rotulo, repeticao, conjunto}.
  *
- * A ordem é por sessão e depois por frase: dentro de uma sessão, as repetições
- * de uma frase ficam juntas. É o que o bloco de consistência exige. Com pessoa,
- * a ordem das frases em cada sessão é a sorteada (`ordemDasFrasesNaSessao`).
+ * A ordem é por sessão e depois por frase. Dentro de uma sessão, as repetições de uma
+ * frase ficam juntas, como o bloco de consistência exige. Com pessoa, a ordem das frases
+ * em cada sessão é a sorteada (`ordemDasFrasesNaSessao`).
  */
 export function posicoesDoProtocolo(config, pessoa) {
   const frases = frasesDoProtocolo(config);
@@ -240,10 +226,9 @@ export function roteiroDaSessao(config, pessoa, sessao) {
 }
 
 /**
- * A próxima posição a gravar, dado o que o receptor disse que já chegou.
+ * A próxima posição a gravar, dado o que o receptor informou que já chegou.
  *
- * `jaGravadas` é a lista que o `doGet` devolve: só chaves, nunca nomes de
- * pasta, nunca o segredo. A página não decide o que existe: ela pergunta.
+ * `jaGravadas` é a lista que o `doGet` devolve: só as chaves das posições.
  */
 export function proximaPosicao(config, pessoa, jaGravadas) {
   const feitas = new Set(
@@ -254,16 +239,12 @@ export function proximaPosicao(config, pessoa, jaGravadas) {
   return null;
 }
 
-// ═══════════════════════════════════════════════════════════════════════
-// O resumo que a página mostra
-// ═══════════════════════════════════════════════════════════════════════
+// ── Resumo que a página mostra ──────────────────────────────────────────
 //
-// A página calcula a agenda sozinha. O receptor (Apps Script, ou o servidor
-// local) só diz o que já chegou (`recebidas` e `canais` do `doGet`), e a agenda
-// sai daqui, do `protocolo.json`. Mesmo formato do `resumo` de `src/agenda.py`,
-// campo a campo, para a página não ter dois caminhos.
-// Uma sessão por dia, com recusa e sem exceção. A data de cada gravação é a que o
-// receptor guardou (UTC), lida no dia local do aparelho da família.
+// O receptor informa o que já chegou (`recebidas` e `canais` do `doGet`). A agenda sai
+// do `protocolo.json`, no mesmo formato do `resumo` de `src/agenda.py`.
+// A página aceita uma sessão por dia. A data de cada gravação é a que o receptor
+// guardou (UTC), lida no dia local do aparelho da família.
 
 export const POLITICAS_DE_SESSAO = ["recusa", "avisa", "recusa_com_escape"];
 
@@ -290,9 +271,8 @@ export function dataParaAFamilia(dia) {
 }
 
 /**
- * As posições que faltam, na ordem. Conta por (sessão, frase), como
- * `agenda.pendentes` no Python: a repetição que chegou não importa, o número
- * de arquivos daquela frase naquela sessão sim.
+ * As posições que faltam, na ordem. Conta por (sessão, frase), como `agenda.pendentes`
+ * no Python: vale o número de arquivos daquela frase naquela sessão.
  */
 export function pendentesNaPagina(config, pessoa, recebidas) {
   const gravadas = new Map();
@@ -313,15 +293,15 @@ export function pendentesNaPagina(config, pessoa, recebidas) {
 }
 
 /**
- * true se a política recusa abrir a sessão `sessao` hoje; false se pode;
- * null quando não se sabe (política ausente), o mesmo `None` do Python.
+ * true se a regra recusa abrir a sessão `sessao` hoje, false se a sessão pode abrir e
+ * null se a regra não está no protocolo (o `None` do Python).
  */
 export function outraSessaoHoje(config, recebidas, sessao, hoje) {
   const politica = (config.coleta || {}).sessao_por_dia;
   if (!POLITICAS_DE_SESSAO.includes(politica) || sessao == null || !hoje) return null;
   const outras = new Set();
   for (const g of recebidas || []) {
-    // gravação sem data não conta como de hoje: contar seria supor
+    // gravação sem data não conta como de hoje
     if (!g.recebida_em) continue;
     if (dataLocal(g.recebida_em) === hoje && Number(g.sessao) !== Number(sessao)) {
       outras.add(Number(g.sessao));
@@ -348,9 +328,9 @@ function comApresentacao(config, posicao) {
     }
   }
   return Object.assign({}, posicao, {
-    // sem sequência a página recusa gravar (nunca moldura genérica)
+    // sem sequência de pictogramas a página recusa gravar
     pictogramas,
-    // a frase alimenta só o botão "ver a frase", da família; o adolescente vê só pictogramas
+    // a frase escrita aparece só no botão "ver a frase", para a família
     frase: typeof texto === "string" ? texto : "",
     palavra_sob_pictograma: palavraSob,
     frase_sobre_pictogramas: Boolean(coleta.frase_sobre_pictogramas),
@@ -380,10 +360,8 @@ export function resumoNaPagina(config, pessoa, retorno, hoje) {
                     posicao: String(canal.posicao || "") };
     }
   }
-  // O contador que a família vê é o da sessão de hoje ("gravação 3 de 48"), e
-  // não o do estudo inteiro (pedido do pesquisador, 08/10/2026, 15h15: "faltam
-  // 264 de 264" não diz à família quanto falta hoje). `faltam` e `total`
-  // continuam sendo do estudo, para a retomada e para o fim.
+  // O contador que a família vê é o da sessão de hoje ("gravação 3 de 48"). `faltam` e
+  // `total` são do estudo inteiro, para a retomada e para o fim.
   const naSessao = proxima ? {
     sessao: proxima.sessao,
     total: todas.filter((p) => Number(p.sessao) === Number(proxima.sessao)).length,
@@ -399,21 +377,18 @@ export function resumoNaPagina(config, pessoa, retorno, hoje) {
     concluida: faltando.length === 0,
     proxima: comApresentacao(config, proxima),
     outra_sessao_hoje: recusa,
-    // a data mínima que a regra permite: o dia seguinte. Não é intervalo
-    // clínico entre sessões, que ainda não está definido e depende da escolha
-    // do pesquisador responsável.
+    // a primeira data que a regra de uma sessão por dia permite: o dia seguinte
     data_sugerida: recusa ? diaSeguinte(hoje) : null,
     condicoes_da_sessao: condicoes,
   };
 }
 
 /**
- * O nome determinístico do arquivo. É a chave da não duplicação: o mesmo
- * envio, reenviado, produz o mesmo nome, e o receptor sobrescreve ou recusa em
- * vez de criar um segundo arquivo.
+ * Nome determinístico do arquivo. O mesmo envio, reenviado, produz o mesmo nome, e o
+ * receptor não cria um segundo arquivo.
  *
- * Sem data no nome, de propósito. Com data, um reenvio depois da meia-noite
- * criaria um arquivo novo e a gravação contaria duas vezes.
+ * O nome não leva data: com data, um reenvio depois da meia-noite viraria outro arquivo
+ * e a gravação contaria duas vezes.
  */
 export function nomeDeterministico(pessoa, sessao, rotulo, repeticao) {
   return [

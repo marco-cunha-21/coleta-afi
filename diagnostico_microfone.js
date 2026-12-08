@@ -1,22 +1,16 @@
 /**
- * Diagnóstico do microfone: confere se o navegador atendeu ao pedido de captura
- * sem processamento.
+ * Diagnóstico do microfone.
  *
- * `captura.js` pede `echoCancellation`, `noiseSuppression` e `autoGainControl` =
- * false; esta tela lê de volta o que o navegador aplicou. O iOS pode não
- * atender ao pedido. Sem esta leitura, o teste num aparelho responde só metade da
- * pergunta: o áudio muda, mas não se sabe se foi o navegador que ligou o controle
- * de ganho.
+ * `captura.js` pede `echoCancellation`, `noiseSuppression` e `autoGainControl` desligados.
+ * Esta tela lê de volta o que o navegador aplicou. O iOS pode não atender ao pedido.
  *
- * Só para engenharia (`ENG###`). `P###` é recusado antes de abrir o microfone:
- * a família nunca vê esta tela, e a página das famílias (`index.html`) não muda.
+ * Só para códigos de engenharia (`ENG###`). `P###` é recusado antes de o microfone abrir.
+ * Nada é gravado nem enviado: a tela lê as configurações da faixa de áudio, mostra e fecha
+ * o microfone.
  *
- * Nada é gravado nem enviado. A tela lê as configurações da faixa de áudio,
- * mostra, e fecha o microfone.
- *
- * O que esta tela não responde: se o aparelho processa o som antes do navegador
- * (no sistema ou no hardware). Isso só um teste que grava um sinal de nível
- * conhecido pelo aparelho e compara o nível gravado responde.
+ * Limite: a tela não detecta processamento feito pelo aparelho antes do navegador (no
+ * sistema ou no hardware). Para isso é preciso gravar um sinal de nível conhecido e
+ * comparar com o nível gravado.
  */
 import { FLAGS_DE_CAPTURA } from "./captura.js";
 import { ehEngenharia } from "./trava_de_participante.js";
@@ -32,9 +26,8 @@ export const NOMES_DAS_BANDEIRAS = {
 export const RECUSA_PARA_PARTICIPANTE =
   "Esta tela é só para testes de engenharia (código ENG###).";
 
-// Três estados, e não dois. "não informado" não é "igual": o iOS costuma
-// omitir as bandeiras em getSettings(), e ausência de resposta não confirma
-// que o pedido foi atendido.
+// Três estados. O iOS costuma omitir essas configurações em getSettings(), e um valor
+// ausente fica como "não informado", sem contar como atendido.
 export const IGUAL = "igual";
 export const DIVERGENTE = "divergente";
 export const NAO_INFORMADO = "nao_informado";
@@ -43,8 +36,8 @@ export function podeAbrirDiagnostico(pessoa) {
   return ehEngenharia(pessoa);
 }
 
-// deviceId é longo e muda por origem; basta o começo para distinguir aparelhos
-// na foto. Não é identificador de pessoa.
+// Só o começo do deviceId, que basta para distinguir aparelhos. O valor muda por origem
+// e não identifica pessoa.
 export function resumirDeviceId(id) {
   const texto = String(id || "");
   if (!texto) return "(não informado)";
@@ -108,8 +101,8 @@ export function montarDiagnostico({ pessoa, pedido = FLAGS_DE_CAPTURA, aplicado,
   };
 }
 
-// Lê a primeira faixa de áudio do fluxo. Sem `getSettings` devolve null, e o
-// diagnóstico diz isso em vez de supor.
+// Lê a primeira faixa de áudio do fluxo. Sem `getSettings`, devolve null e o diagnóstico
+// informa isso.
 export function lerAplicado(fluxo) {
   const faixa = fluxo && fluxo.getAudioTracks ? fluxo.getAudioTracks()[0] : null;
   if (!faixa || typeof faixa.getSettings !== "function") return null;
